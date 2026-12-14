@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import ir.plasco.managing.domain.normalizeFa
+import ir.plasco.managing.model.ThemeMode
 
 /**
  * همان جدول‌های نسخهٔ وب (Dexie schema v2) روی SQLite گوشی.
@@ -53,6 +54,21 @@ class PlascoDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
                 "VALUES (1, ?, ?, 1, 'system', 1, NULL, 0, ?, ?)",
             arrayOf<Any?>(DEFAULT_SHOP_NAME, DEFAULT_CURRENCY_LABEL, DEFAULT_DEVICE_NAME, DEFAULT_DEVICE_PREFIX),
         )
+    }
+
+    /**
+     * Saved UI theme, read before the Activity window is created so a manual
+     * dark/light choice also picks the right launch background. This is one row;
+     * the rest of the database is still opened/read off the main thread.
+     */
+    fun readTheme(): ThemeMode = readableDatabase.rawQuery(
+        "SELECT theme FROM settings WHERE id = 1", null,
+    ).use { cursor ->
+        if (!cursor.moveToFirst()) {
+            ThemeMode.System
+        } else {
+            ThemeMode.entries.firstOrNull { it.wire == cursor.getString(0) } ?: ThemeMode.System
+        }
     }
 
     companion object {

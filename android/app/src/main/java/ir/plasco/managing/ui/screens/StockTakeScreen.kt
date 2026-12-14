@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,6 +80,11 @@ fun StockTakeScreen(onBack: () -> Unit) {
     var confirmApply by remember { mutableStateOf(false) }
     var revertId by remember { mutableStateOf<ID?>(null) }
     var resumeId by remember { mutableStateOf<ID?>(null) }
+    // Backing out or switching the location used to throw away the typed counts
+    // without a word. Both now go through one discard dialog when real text is
+    // pending (blank map entries are just cleared fields, not work).
+    var discardBack by remember { mutableStateOf(false) }
+    var discardLocation by remember { mutableStateOf<String?>(null) }
 
     val active = remember(products) { products.filter { it.active } }
     // کالاهای زنده (حذف‌نشده)؛ همان قاعدهٔ `listProducts` نسخهٔ وب. کالایی که
@@ -173,6 +179,29 @@ fun StockTakeScreen(onBack: () -> Unit) {
         }
     }
 
+    val hasPendingCounts = counts.values.any { it.isNotBlank() }
+
+    fun requestBack() {
+        if (busy) return
+        if (hasPendingCounts) discardBack = true else onBack()
+    }
+
+    fun requestLocation(id: String) {
+        if (id == locationId) return
+        if (hasPendingCounts) {
+            discardLocation = id
+        } else {
+            locationId = id
+            counts.clear()
+            resumeId = null
+        }
+    }
+
+    // System/gesture back must not slip past the guard either.
+    BackHandler(enabled = busy || hasPendingCounts) {
+        if (!busy && hasPendingCounts) discardBack = true
+    }
+
     fun revertTake(id: ID) {
         if (busy) return
         busy = true
@@ -198,7 +227,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
                 ScreenHeader(
                     title = Fa.stocktake.title,
                     subtitle = if (resumeId != null) Fa.stocktake.resume else Fa.stocktake.applyHint,
-                    onBack = onBack,
+                    onBack = { requestBack() },
                     action = { OutlinedButton(onClick = { scanOpen = true }) { Text(Fa.scan.button) } },
                 )
             }
@@ -208,11 +237,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
                 ChipRow(
                     options = locations.map { it.id to it.name },
                     selected = locationId,
-                    onSelect = {
-                        locationId = it
-                        counts.clear()
-                        resumeId = null
-                    },
+                    onSelect = { requestLocation(it) },
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
@@ -415,6 +440,41 @@ fun StockTakeScreen(onBack: () -> Unit) {
                 ) { Text(Fa.stocktake.apply) }
             },
             dismissButton = { TextButton(onClick = { confirmApply = false }) { Text(Fa.common.cancel) } },
+        )
+    }
+
+    val targetLocation = discardLocation
+    if (discardBack || targetLocation != null) {
+        AlertDialog(
+            onDismissRequest = {
+                discardBack = false
+                discardLocation = null
+            },
+            title = { Text(Fa.stocktake.discardTitle) },
+            text = { Text(Fa.stocktake.discardBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        discardBack = false
+                        discardLocation = null
+                        if (targetLocation != null) {
+                            locationId = targetLocation
+                            counts.clear()
+                            resumeId = null
+                        } else {
+                            onBack()
+                        }
+                    },
+                ) { Text(Fa.stocktake.discard) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        discardBack = false
+                        discardLocation = null
+                    },
+                ) { Text(Fa.stocktake.keepCounting) }
+            },
         )
     }
 

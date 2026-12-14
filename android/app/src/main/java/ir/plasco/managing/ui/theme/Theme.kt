@@ -1,5 +1,10 @@
 package ir.plasco.managing.ui.theme
 
+import android.app.Activity
+import android.app.UiModeManager
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -8,14 +13,19 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import ir.plasco.managing.R
 import ir.plasco.managing.model.StockState
 import ir.plasco.managing.model.ThemeMode
@@ -116,6 +126,58 @@ fun toneColor(state: StockState): Color {
     }
 }
 
+/** Finds the Activity behind a (possibly wrapped) Compose view context. */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * Keeps the status/navigation bar icon colour in sync with the **app's** theme.
+ * `enableEdgeToEdge()` only looks at the system dark mode, so a manually chosen
+ * dark theme on a light phone used to draw dark icons on the dark bar.
+ */
+@Composable
+private fun ApplySystemBars(dark: Boolean) {
+    val view = LocalView.current
+    val context = LocalContext.current
+    if (view.isInEditMode) return
+    SideEffect {
+        val window = context.findActivity()?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
+}
+
+/**
+ * Persists the chosen theme as the app's OS-level night mode (API 31+). This is
+ * what makes the *launch window* dark on the next cold start even when the
+ * phone itself is in light mode; values-night is selected before Compose runs.
+ * `enabled` gates the call until the settings row has actually loaded, so the
+ * default "system" value cannot overwrite a saved "dark".
+ */
+@Composable
+fun ApplyAppNightMode(mode: ThemeMode, enabled: Boolean) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    LaunchedEffect(mode, enabled) {
+        if (!enabled || view.isInEditMode || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return@LaunchedEffect
+        }
+        val manager = context.getSystemService(UiModeManager::class.java) ?: return@LaunchedEffect
+        manager.setApplicationNightMode(
+            when (mode) {
+                ThemeMode.System -> UiModeManager.MODE_NIGHT_AUTO
+                ThemeMode.Light -> UiModeManager.MODE_NIGHT_NO
+                ThemeMode.Dark -> UiModeManager.MODE_NIGHT_YES
+            },
+        )
+    }
+}
+
 @Composable
 fun PlascoTheme(
     mode: ThemeMode = ThemeMode.System,
@@ -127,6 +189,9 @@ fun PlascoTheme(
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
     }
+    // The app theme, not just the system setting, decides whether bar icons are
+    // light or dark. Runs again whenever the user flips the theme chip.
+    ApplySystemBars(dark)
     val density = LocalDensity.current
     val scale = if (textScale > 0f) textScale else 1f
     CompositionLocalProvider(

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="frost">#F1F5F6</color>
+    <color name="frost_dark">#0E161B</color>
     <color name="ic_launcher_background">#FFFFFF</color>
 </resources>

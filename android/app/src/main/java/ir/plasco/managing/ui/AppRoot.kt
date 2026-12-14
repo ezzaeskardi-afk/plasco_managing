@@ -5,9 +5,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -55,6 +57,7 @@ import ir.plasco.managing.ui.screens.ProductFormScreen
 import ir.plasco.managing.ui.screens.ProductsScreen
 import ir.plasco.managing.ui.screens.StockTakeScreen
 import ir.plasco.managing.ui.theme.PlascoTheme
+import ir.plasco.managing.ui.theme.ApplyAppNightMode
 import kotlinx.coroutines.launch
 
 /** مسیرهای برنامه (همان کاره‌ای که HashRouter نسخهٔ وب می‌کرد). */
@@ -113,6 +116,11 @@ fun AppRoot(container: AppContainer) {
     }
 
     PlascoTheme(mode = settings.theme, textScale = settings.textScale) {
+        // Save the chosen night mode in the OS too, so the *next* cold start's
+        // launch window and Android 12+ splash use values-night (or values)
+        // before Compose has read the settings row. Wait until the row is loaded;
+        // otherwise the default "system" would overwrite a saved "dark" first.
+        ApplyAppNightMode(mode = settings.theme, enabled = loaded)
         val navController = rememberNavController()
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
@@ -146,7 +154,15 @@ fun AppRoot(container: AppContainer) {
                             NavHost(
                                 navController = navController,
                                 startDestination = Routes.Home,
-                                modifier = Modifier.padding(padding),
+                                // edge-to-edge means `adjustResize` no longer shrinks
+                                // the window; without imePadding the soft keyboard
+                                // covered the focused field and the save button. The
+                                // padding from Scaffold is consumed first so the IME
+                                // inset is not added on top of the bottom bar twice.
+                                modifier = Modifier
+                                    .padding(padding)
+                                    .consumeWindowInsets(padding)
+                                    .imePadding(),
                                 // پیش‌فرضِ navigation-compose یک محو شدن ۷۰۰ میلی‌ثانیه‌ای است که
                                 // جابه‌جایی بین تب‌ها را کند نشان می‌دهد؛ محو کوتاه ۱۵۰ms همان
                                 // حس «فوری» را می‌دهد و هدفِ جابه‌جایی سریع بین صفحه‌ها را می‌رساند.

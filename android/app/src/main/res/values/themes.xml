@@ -7,4 +7,23 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+
+    <!--
+        Theme.Plasco only follows the phone's uiMode (values / values-night). The
+        app also has its own «روشن / تیره» choice, so MainActivity swaps to one of
+        these explicit themes before the window is built: a saved dark theme on a
+        light phone must not flash the light window background while Compose starts.
+    -->
+    <style name="Theme.Plasco.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/frost</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Theme.Plasco.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/frost_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
 </resources>

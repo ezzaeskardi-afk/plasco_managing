@@ -183,6 +183,10 @@ object Fa {
         const val countedBefore = "تا حالا شمرده‌شده: {count}"
         const val nothingCounted = "چیزی شمرده نشده."
         const val enterQty = "تعداد را بنویس."
+        const val discardTitle = "شمارش‌های این جلسه پاک شوند؟"
+        const val discardBody = "شمارش‌هایی که نوشته‌ای هنوز ثبت نشده‌اند؛ با رفتن از این جلسه پاک می‌شوند."
+        const val discard = "دور انداختن"
+        const val keepCounting = "ادامهٔ شمارش"
     }
 
     object more {

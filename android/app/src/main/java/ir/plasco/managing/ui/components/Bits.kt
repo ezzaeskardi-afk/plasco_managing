@@ -117,7 +117,11 @@ fun KpiBlock(
             fontSize = 28.sp,
             fontWeight = FontWeight.ExtraBold,
             color = if (locked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            // At large text scales the compact value plus its unit no longer fit
+            // on one line (e.g. «۶۵۹٫۱ میلیون») and the unit was ellipsized away.
+            // Two lines keep the whole number readable at 1.3× without shrinking
+            // it below the user's chosen text size.
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
     }

@@ -43,9 +43,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.NavType
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.navigation.NavType
 import ir.plasco.managing.data.AppContainer
 import ir.plasco.managing.model.ID
 import ir.plasco.managing.ui.screens.DataScreen
@@ -56,8 +56,8 @@ import ir.plasco.managing.ui.screens.MovementsScreen
 import ir.plasco.managing.ui.screens.ProductFormScreen
 import ir.plasco.managing.ui.screens.ProductsScreen
 import ir.plasco.managing.ui.screens.StockTakeScreen
-import ir.plasco.managing.ui.theme.PlascoTheme
 import ir.plasco.managing.ui.theme.ApplyAppNightMode
+import ir.plasco.managing.ui.theme.PlascoTheme
 import kotlinx.coroutines.launch
 
 /** مسیرهای برنامه (همان کاره‌ای که HashRouter نسخهٔ وب می‌کرد). */
@@ -281,6 +281,11 @@ private fun BottomBar(navController: NavHostController, route: String?) {
             NavigationBarItem(
                 selected = selected,
                 onClick = {
+                    // پوستهٔ فوری، نوار پایین را قبل از setGraph شدن NavHost نشان
+                    // می‌دهد؛ تپ در همان فریم اول قبلاً با getGraph کرش می‌کرد.
+                    val startId = runCatching {
+                        navController.graph.findStartDestination().id
+                    }.getOrNull() ?: return@NavigationBarItem
                     if (tab.route == Routes.MovementNew) {
                         // تپ‌های پیاپی «＋» نباید چند فرم خالی روی هم بچیند.
                         navController.navigate(Routes.movementNew()) { launchSingleTop = true }
@@ -288,7 +293,7 @@ private fun BottomBar(navController: NavHostController, route: String?) {
                         // هر تب وضعیت خودش (اسکرول و جست‌وجو) را نگه می‌دارد؛
                         // برگشت به تب قبلی همان لحظه می‌آید، نه از صفر.
                         navController.navigate(tab.route) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            popUpTo(startId) { saveState = true }
                             launchSingleTop = true
                             restoreState = true
                         }

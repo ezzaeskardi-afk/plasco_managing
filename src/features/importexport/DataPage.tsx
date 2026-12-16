@@ -6,7 +6,13 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/input';
 import { Select } from '@/components/ui/misc';
 import { createBackup, restoreBackup, BackupInvalidError } from '@/db/backup';
+import { db } from '@/db/dexie';
 import { listImportBatches } from '@/db/imports';
+import {
+  dataFootprint,
+  prunePriceHistory,
+  type DataFootprint,
+} from '@/db/maintenance';
 import { listBrands, listCategories, listDeletedProducts, listLocations, listProducts, listStockLevels } from '@/db/repos';
 import { readPersistState, requestPersist, type PersistState } from '@/app/persistStorage';
 import { formatJalali, formatQty } from '@/domain/format';
@@ -21,12 +27,47 @@ function stamp(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** Turns a backup error code into the sentence the shopkeeper needs. */
+function backupErrorText(detail?: string): string | undefined {
+  switch (detail) {
+    case 'backup-too-large':
+      return fa.importexport.backupTooLarge;
+    case 'data-json-too-large':
+      return fa.importexport.dataTooLarge;
+    case 'photo-too-large':
+      return fa.importexport.photoTooLarge;
+    case 'too-many-photos':
+      return fa.importexport.tooManyPhotos;
+    case 'photos-too-large':
+      return fa.importexport.photosTooLarge;
+    case 'photo-unreadable':
+      return fa.importexport.photoUnreadable;
+    case 'password-required':
+      return fa.importexport.passwordRequired;
+    case 'password-wrong':
+    case 'not-encrypted':
+      return fa.importexport.passwordWrong;
+    case 'crypto-unavailable':
+      return fa.importexport.cryptoUnavailable;
+    case 'encrypted-truncated':
+    case 'encrypted-header-invalid':
+      return fa.importexport.encryptedDamaged;
+    default:
+      return detail;
+  }
+}
+
 export function DataPage() {
   const { settings, update, costVisible } = useSettings();
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'replace' | 'merge'>('replace');
   const [usage, setUsage] = useState<{ used: number; quota: number } | null>(null);
   const [persistState, setPersistState] = useState<PersistState | null>(null);
+  const [backupPassword, setBackupPassword] = useState('');
+  const [restorePassword, setRestorePassword] = useState('');
+  const [footprint, setFootprint] = useState<DataFootprint | null>(null);
+
+  const refreshFootprint = async () => setFootprint(await dataFootprint());
 
   const askPersist = async () => {
     const state = await requestPersist();
@@ -42,6 +83,7 @@ export function DataPage() {
         setUsage({ used: estimate.usage ?? 0, quota: estimate.quota ?? 0 });
       }
       setPersistState(await readPersistState());
+      setFootprint(await dataFootprint());
     })();
   }, []);
 
@@ -147,12 +189,23 @@ export function DataPage() {
   const backup = async () => {
     setBusy(true);
     try {
-      const { blob, summary } = await createBackup();
+      const password = backupPassword.trim() || undefined;
+      const { blob, summary } = await createBackup(db, { password });
       await saveBlob(blob, `plasco-backup-${stamp()}.zip`);
       await update({ lastBackupAt: Date.now() });
-      toastSuccess(fa.importexport.backupCreate, `${summary.products} کالا · ${Math.round(summary.bytes / 1024)} KB`);
+      setBackupPassword('');
+      toastSuccess(
+        fa.importexport.backupCreate,
+        `${summary.products} کالا · ${Math.round(summary.bytes / 1024)} KB${password ? ` · ${fa.importexport.backupPassword}` : ''}`,
+      );
     } catch (error) {
-      toastError(fa.errors.backupFailed, error instanceof Error ? error.message : undefined);
+      const detail =
+        error instanceof BackupInvalidError
+          ? backupErrorText(error.detail)
+          : error instanceof Error
+            ? error.message
+            : undefined;
+      toastError(fa.errors.backupFailed, detail);
     } finally {
       setBusy(false);
     }
@@ -163,18 +216,48 @@ export function DataPage() {
     if (mode === 'replace' && !window.confirm(fa.importexport.replaceConfirm)) return;
     setBusy(true);
     try {
-      const outcome = await restoreBackup(file, mode);
+      const outcome = await restoreBackup(file, mode, db, {
+        password: restorePassword.trim() || undefined,
+      });
+      setRestorePassword('');
       toastSuccess(fa.importexport.restoreDone, `${outcome.products} کالا · ${outcome.movements} حرکت`);
       if (outcome.renumbered > 0) {
         toastSuccess(
           fa.importexport.renumbered.replace('{count}', formatQty(outcome.renumbered)),
         );
       }
+      if (outcome.barcodeConflicts > 0) {
+        toastSuccess(
+          fa.importexport.barcodeConflicts.replace('{count}', formatQty(outcome.barcodeConflicts)),
+        );
+      }
+      await refreshFootprint();
     } catch (error) {
+      const detail =
+        error instanceof BackupInvalidError ? backupErrorText(error.detail) : undefined;
       toastError(
         fa.importexport.invalidBackup,
-        error instanceof BackupInvalidError ? error.detail : error instanceof Error ? error.message : undefined,
+        detail ?? (error instanceof Error ? error.message : undefined),
       );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const prunePrices = async () => {
+    if (busy) return;
+    if (!window.confirm(fa.importexport.prunePricesConfirm)) return;
+    setBusy(true);
+    try {
+      const removed = await prunePriceHistory(db);
+      await refreshFootprint();
+      if (removed > 0) {
+        toastSuccess(fa.importexport.prunePricesDone.replace('{count}', formatQty(removed)));
+      } else {
+        toastSuccess(fa.importexport.prunePricesNone);
+      }
+    } catch (error) {
+      toastError(fa.errors.title, error instanceof Error ? error.message : undefined);
     } finally {
       setBusy(false);
     }
@@ -266,6 +349,18 @@ export function DataPage() {
           {fa.importexport.lastBackup}:{' '}
           {settings.lastBackupAt ? formatJalali(settings.lastBackupAt) : fa.importexport.never}
         </p>
+        <div className="mb-3">
+          <Label htmlFor="backup-password">{fa.importexport.backupPassword}</Label>
+          <input
+            id="backup-password"
+            type="password"
+            autoComplete="new-password"
+            value={backupPassword}
+            onChange={(event) => setBackupPassword(event.target.value)}
+            className="min-h-12 w-full rounded-input border border-line bg-paper px-3 text-ink"
+          />
+          <p className="mt-1 text-[0.8rem] text-crate">{fa.importexport.backupPasswordHint}</p>
+        </div>
         <div className="flex flex-wrap gap-2">
           <Button disabled={busy} onClick={() => void backup()}>
             <Download className="size-5" />
@@ -286,10 +381,22 @@ export function DataPage() {
           {mode === 'replace' ? (
             <p className="mt-1 text-[0.8rem] text-low">{fa.importexport.replaceHint}</p>
           ) : null}
+          <div className="mt-3">
+            <Label htmlFor="restore-password">{fa.importexport.restorePassword}</Label>
+            <input
+              id="restore-password"
+              type="password"
+              autoComplete="current-password"
+              value={restorePassword}
+              onChange={(event) => setRestorePassword(event.target.value)}
+              className="min-h-12 w-full rounded-input border border-line bg-paper px-3 text-ink"
+            />
+            <p className="mt-1 text-[0.8rem] text-crate">{fa.importexport.restorePasswordHint}</p>
+          </div>
           <input
             id="restore-file"
             type="file"
-            accept=".zip,application/zip"
+            accept=".zip,.plsc,application/zip,application/octet-stream"
             className="hidden"
             onChange={(event) => {
               const file = event.target.files?.[0];
@@ -308,6 +415,25 @@ export function DataPage() {
             </label>
           </Button>
         </div>
+      </Panel>
+
+      <Panel className="mb-6">
+        <h2 className="mb-3 flex items-center gap-2 text-title font-bold text-ink">
+          <Database className="size-5 text-basin" />
+          {fa.importexport.maintenanceTitle}
+        </h2>
+        <p className="mb-3 text-crate">{fa.importexport.maintenanceHint}</p>
+        {footprint ? (
+          <p className="mb-3 text-[0.9rem] text-crate">
+            {fa.importexport.priceHistoryCount.replace(
+              '{count}',
+              formatQty(footprint.priceChanges),
+            )}
+          </p>
+        ) : null}
+        <Button variant="secondary" disabled={busy} onClick={() => void prunePrices()}>
+          {fa.importexport.prunePrices}
+        </Button>
       </Panel>
 
       <Panel>

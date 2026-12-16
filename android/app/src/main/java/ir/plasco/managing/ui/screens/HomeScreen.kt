@@ -79,6 +79,9 @@ fun HomeScreen(
     val categories by container.hub.categories.collectAsStateWithLifecycle()
     val settings by container.hub.settings.collectAsStateWithLifecycle()
     val movements by container.hub.movements.collectAsStateWithLifecycle()
+    // The PIN unlock is session-only (CostLock); a shop that just typed it sees
+    // the real numbers until the app leaves the foreground or they lock again.
+    val costUnlocked by container.costLock.unlocked.collectAsStateWithLifecycle()
 
     val valuation = remember(products, levels, totals) { valuate(products, levels, totals) }
     val alerts = remember(products, totals) { stockAlerts(products, totals) }
@@ -109,7 +112,7 @@ fun HomeScreen(
 
     val low = alerts.first
     val out = alerts.second
-    val costVisible = !settings.costLockEnabled
+    val costVisible = !settings.costLockEnabled || costUnlocked
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -146,14 +149,14 @@ fun HomeScreen(
                         Fa.home.costValue,
                         valuation.cost,
                         Modifier.weight(1f),
-                        locked = settings.costLockEnabled,
+                        locked = !costVisible,
                         icon = Glyphs.Wallet,
                     )
                     KpiBlock(
                         Fa.home.retailValue,
                         valuation.retail,
                         Modifier.weight(1f),
-                        locked = settings.costLockEnabled,
+                        locked = !costVisible,
                         icon = Glyphs.Tag,
                     )
                 }
@@ -176,7 +179,7 @@ fun HomeScreen(
                     )
                     // قفل قیمت (مثل نسخهٔ وب): عددهای پولی پنهان می‌شوند؛ «تعداد» و «چند نوع» می‌مانند.
                     Text(
-                        if (settings.costLockEnabled) {
+                        if (!costVisible) {
                             Fa.common.lockedValue
                         } else {
                             formatMoney(valuation.potentialProfit, settings.currencyLabel)

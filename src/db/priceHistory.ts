@@ -1,5 +1,6 @@
 import { newId } from '@/lib/id';
 import { db, type PlascoDb } from './dexie';
+import { PRICE_HISTORY_LIMIT } from './maintenance';
 import type { ID, PriceChange } from './types';
 
 export type PriceField = PriceChange['field'];
@@ -57,6 +58,17 @@ export async function writePriceChanges(
       reason,
     })),
   );
+  // Bound the audit trail inside the same transaction. The oldest rows go;
+  // current prices live on the product row, so no stock or price is lost.
+  const count = await target.priceChanges.count();
+  if (count > PRICE_HISTORY_LIMIT) {
+    const stale = await target.priceChanges
+      .orderBy('at')
+      .reverse()
+      .offset(PRICE_HISTORY_LIMIT)
+      .primaryKeys();
+    await target.priceChanges.bulkDelete(stale);
+  }
 }
 
 export async function listPriceChanges(

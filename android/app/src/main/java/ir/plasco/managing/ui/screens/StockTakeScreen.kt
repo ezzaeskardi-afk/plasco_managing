@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.plasco.managing.data.LocationMemory
+import ir.plasco.managing.data.StockTakeDraft
 import ir.plasco.managing.domain.displayProductName
 import ir.plasco.managing.domain.findProductByBarcode
 import ir.plasco.managing.domain.formatJalali
@@ -58,6 +60,8 @@ import ir.plasco.managing.ui.components.Panel
 import ir.plasco.managing.ui.components.ScreenHeader
 import ir.plasco.managing.ui.components.SectionTitle
 import ir.plasco.managing.ui.scan.BarcodeScannerDialog
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @Composable
@@ -80,6 +84,9 @@ fun StockTakeScreen(onBack: () -> Unit) {
     var confirmApply by remember { mutableStateOf(false) }
     var revertId by remember { mutableStateOf<ID?>(null) }
     var resumeId by remember { mutableStateOf<ID?>(null) }
+    // The persisted draft is read once; the debounced writer must not overwrite
+    // it with the initial empty screen before the restore effect has run.
+    var draftRestored by remember { mutableStateOf(false) }
     // Backing out or switching the location used to throw away the typed counts
     // without a word. Both now go through one discard dialog when real text is
     // pending (blank map entries are just cleared fields, not work).
@@ -105,6 +112,49 @@ fun StockTakeScreen(onBack: () -> Unit) {
             counts.clear()
             resumeId = null
         }
+    }
+
+    // Counts typed before a process kill / low-memory restart come back. They
+    // live in SharedPreferences (device-local scratch, never in a backup), and
+    // an applied session is not resumed even if the draft outlived it.
+    LaunchedEffect(locations) {
+        // Wait for the first real location list. On a cold start (and after
+        // process death Android may restore this screen directly) `locations`
+        // is empty for a moment; reading the draft then used to look like "the
+        // location was deleted" and deleted a whole afternoon of counts.
+        if (draftRestored || locations.isEmpty()) return@LaunchedEffect
+        val draft = container.drafts.read()
+        if (draft != null && locations.any { it.id == draft.locationId }) {
+            locationId = draft.locationId
+            counts.clear()
+            draft.counts.forEach { (productId, text) ->
+                if (text.isNotBlank()) counts[productId] = text
+            }
+            resumeId = draft.resumeId?.takeIf { candidate ->
+                stockTakes.any { it.id == candidate && it.status == StockTakeStatus.Open }
+            }
+            if (counts.isNotEmpty()) showMessage(Fa.stocktake.draftRestored)
+        } else if (draft != null) {
+            container.drafts.clear()
+        }
+        draftRestored = true
+    }
+
+    // Save after a short pause instead of once per keystroke; leaving this
+    // screen is handled explicitly below, because cancelling this effect on
+    // disposal would otherwise leave a stale draft behind.
+    LaunchedEffect(Unit) {
+        snapshotFlow { Triple(locationId, resumeId, counts.toMap()) }
+            .collectLatest { (location, resume, map) ->
+                delay(400)
+                if (!draftRestored) return@collectLatest
+                val pending = map.filterValues { it.isNotBlank() }
+                if (location.isEmpty() || pending.isEmpty()) {
+                    container.drafts.clear()
+                } else {
+                    container.drafts.write(StockTakeDraft(location, resume, pending))
+                }
+            }
     }
 
     // فقط متن‌های عددی معتبر شمرده می‌شوند؛ «اعمال» هم از همین نقشه تغذیه می‌شود
@@ -171,6 +221,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
                 showMessage(Fa.stocktake.applied)
                 counts.clear()
                 resumeId = null
+                container.drafts.clear()
             } catch (error: Throwable) {
                 showMessage(messageFor(error))
             } finally {
@@ -183,7 +234,12 @@ fun StockTakeScreen(onBack: () -> Unit) {
 
     fun requestBack() {
         if (busy) return
-        if (hasPendingCounts) discardBack = true else onBack()
+        if (hasPendingCounts) {
+            discardBack = true
+        } else {
+            container.drafts.clear()
+            onBack()
+        }
     }
 
     fun requestLocation(id: String) {
@@ -194,6 +250,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
             locationId = id
             counts.clear()
             resumeId = null
+            container.drafts.clear()
         }
     }
 
@@ -213,6 +270,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
                 // ثبت دوباره جلسهٔ تازه نسازد (ادامه از خود ردیف تاریخچه شروع می‌شود).
                 counts.clear()
                 resumeId = null
+                container.drafts.clear()
             } catch (error: Throwable) {
                 showMessage(messageFor(error))
             } finally {
@@ -457,10 +515,11 @@ fun StockTakeScreen(onBack: () -> Unit) {
                     onClick = {
                         discardBack = false
                         discardLocation = null
+                        counts.clear()
+                        resumeId = null
+                        container.drafts.clear()
                         if (targetLocation != null) {
                             locationId = targetLocation
-                            counts.clear()
-                            resumeId = null
                         } else {
                             onBack()
                         }

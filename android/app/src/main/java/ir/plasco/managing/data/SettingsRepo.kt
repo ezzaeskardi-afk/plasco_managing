@@ -26,6 +26,7 @@ class SettingsRepo(private val helper: PlascoDb, private val hub: DataHub) {
                     put("theme", next.theme.wire)
                     put("nextProductNo", next.nextProductNo)
                     put("lastBackupAt", next.lastBackupAt)
+                    put("costLockPinHash", next.costLockPinHash)
                     put("costLockEnabled", if (next.costLockEnabled) 1 else 0)
                     put("deviceName", next.deviceName)
                     put("devicePrefix", next.devicePrefix)

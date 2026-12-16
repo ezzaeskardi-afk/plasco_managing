@@ -15,10 +15,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -60,33 +62,47 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     val categories by container.hub.categories.collectAsStateWithLifecycle()
     val locations by container.hub.locations.collectAsStateWithLifecycle()
     val settings by container.hub.settings.collectAsStateWithLifecycle()
+    val costUnlocked by container.costLock.unlocked.collectAsStateWithLifecycle()
+    val costVisible = !settings.costLockEnabled || costUnlocked
     val currency = settings.currencyLabel.ifBlank { "تومان" }
 
     val existing = remember(productId, products) { products.firstOrNull { it.id == productId } }
     val key = existing?.id ?: "new"
 
-    var name by remember(key) { mutableStateOf(existing?.name.orEmpty()) }
-    var code by remember(key) { mutableStateOf(existing?.code.orEmpty()) }
-    var buyPrice by remember(key) { mutableStateOf(existing?.buyPrice?.let { formatNumber(it) }.orEmpty()) }
-    var retailPrice by remember(key) { mutableStateOf(existing?.retailPrice?.let { formatNumber(it) }.orEmpty()) }
-    var wholesale by remember(key) {
+    // Typed values survive a process kill / low-memory restart, not only a
+    // rotation. The photo bytes deliberately stay in `remember`: a 800 px JPEG
+    // can approach the Binder state limit, and losing an unsaved photo is less
+    // bad than a crash while saving the whole form.
+    var name by rememberSaveable(key) { mutableStateOf(existing?.name.orEmpty()) }
+    var code by rememberSaveable(key) { mutableStateOf(existing?.code.orEmpty()) }
+    var buyPrice by rememberSaveable(key) { mutableStateOf(existing?.buyPrice?.let { formatNumber(it) }.orEmpty()) }
+    var retailPrice by rememberSaveable(key) { mutableStateOf(existing?.retailPrice?.let { formatNumber(it) }.orEmpty()) }
+    var wholesale by rememberSaveable(key) {
         mutableStateOf(existing?.wholesalePrice?.let { formatNumber(it) }.orEmpty())
     }
-    var packLabel by remember(key) { mutableStateOf(existing?.packLabel ?: "کارتن") }
-    var packSize by remember(key) { mutableStateOf(existing?.packSize?.toString() ?: "1") }
-    var minStock by remember(key) { mutableStateOf(existing?.minStock?.toString().orEmpty()) }
-    var note by remember(key) { mutableStateOf(existing?.note.orEmpty()) }
-    var barcodes by remember(key) { mutableStateOf(existing?.barcodes?.joinToString("\n").orEmpty()) }
+    var packLabel by rememberSaveable(key) { mutableStateOf(existing?.packLabel ?: "کارتن") }
+    var packSize by rememberSaveable(key) { mutableStateOf(existing?.packSize?.toString() ?: "1") }
+    var minStock by rememberSaveable(key) { mutableStateOf(existing?.minStock?.toString().orEmpty()) }
+    var note by rememberSaveable(key) { mutableStateOf(existing?.note.orEmpty()) }
+    var barcodes by rememberSaveable(key) { mutableStateOf(existing?.barcodes?.joinToString("\n").orEmpty()) }
     var scanOpen by remember { mutableStateOf(false) }
-    var brandId by remember(key) { mutableStateOf(existing?.brandId.orEmpty()) }
-    var categoryId by remember(key) { mutableStateOf(existing?.categoryId.orEmpty()) }
+    var brandId by rememberSaveable(key) { mutableStateOf(existing?.brandId.orEmpty()) }
+    var categoryId by rememberSaveable(key) { mutableStateOf(existing?.categoryId.orEmpty()) }
     var photoPending by remember(key) { mutableStateOf<ByteArray?>(null) }
-    var photoCleared by remember(key) { mutableStateOf(false) }
-    var packsIn by remember { mutableStateOf("") }
-    var piecesIn by remember { mutableStateOf("") }
-    var locationId by remember(locations) { mutableStateOf(locations.firstOrNull()?.id.orEmpty()) }
+    var photoCleared by rememberSaveable(key) { mutableStateOf(false) }
+    var packsIn by rememberSaveable(key) { mutableStateOf("") }
+    var piecesIn by rememberSaveable(key) { mutableStateOf("") }
+    var locationId by rememberSaveable(key) { mutableStateOf(locations.firstOrNull()?.id.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+
+    // A shelf deleted while this form was open must not receive the initial
+    // stock (the repo would reject it); fall back to the first live location.
+    LaunchedEffect(locations) {
+        if (locations.isNotEmpty() && locations.none { it.id == locationId }) {
+            locationId = locations.first().id
+        }
+    }
 
     fun save() {
         // هیچ فیلدی اجباری نیست (AGENTS.md بخش ۲۵): نام خالی هم ذخیره می‌شود و
@@ -217,7 +233,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                 // قفل قیمت (مثل نسخهٔ وب): فقط در ویرایشِ کالای موجود پنهان میشود؛
                 // مقدار قبلی در همان state میماند و بی‌تغییر دوباره فرستاده میشود.
                 // «کالای جدید» از خالی شروع می‌شود، پس فیلدش می‌ماند.
-                if (existing == null || !settings.costLockEnabled) {
+                if (existing == null || costVisible) {
                     NumberField(
                         Fa.products.buyPrice,
                         buyPrice,

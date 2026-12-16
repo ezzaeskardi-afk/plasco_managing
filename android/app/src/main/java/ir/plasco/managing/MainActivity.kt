@@ -48,6 +48,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        // The PIN unlock is a session, not a setting: a phone put down for a
+        // helper must show the lock again. Rotation keeps the session.
+        if (!isChangingConfigurations) {
+            (application as PlascoApp).container.costLock.lock()
+        }
+        super.onStop()
+    }
+
     /**
      * The window re-applies the *activity theme's* bar flags on every
      * configuration change. That theme was picked at cold start, so after a live

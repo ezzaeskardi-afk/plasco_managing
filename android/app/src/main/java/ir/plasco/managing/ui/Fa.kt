@@ -187,6 +187,7 @@ object Fa {
         const val discardBody = "شمارش‌هایی که نوشته‌ای هنوز ثبت نشده‌اند؛ با رفتن از این جلسه پاک می‌شوند."
         const val discard = "دور انداختن"
         const val keepCounting = "ادامهٔ شمارش"
+        const val draftRestored = "شمارش‌های ذخیره‌نشدهٔ دفعهٔ قبل برگشتند."
     }
 
     object more {
@@ -223,7 +224,16 @@ object Fa {
         const val aboutBody =
             "نسخهٔ اندروید پلاسکو منیجینگ. همهٔ داده‌ها روی خود گوشی می‌مانند و برنامه به اینترنت نیازی ندارد."
         const val costLock = "پنهان‌کردن قیمت خرید و سود"
-        const val costLockHint = "برای کارمند؛ فقط نمایشی است، رمز واقعی نیست."
+        const val costLockHint = "برای کارمند؛ قیمت خرید و سود تا وقتی رمز را بزنی پنهان می‌ماند."
+        const val pinFirst = "برای روشن‌کردن قفل، اول یک رمز بگذار؛ بعد از آن به کار می‌افتد."
+        const val pinSet = "تعیین رمز"
+        const val pinChange = "تکرار رمز"
+        const val pinEnter = "رمز را بنویس"
+        const val pinWrong = "رمز اشتباه است."
+        const val pinSaved = "رمز ذخیره شد."
+        const val unlock = "نشان دادن قیمت‌ها"
+        const val lock = "پنهان‌کردن دوباره"
+        const val noPin = "برای این قفل رمزی تنظیم نشده؛ از همین‌جا یک رمز بگذار."
         const val dataOnDevice = "داده‌ها روی همین گوشی ذخیره می‌شوند."
     }
 
@@ -249,6 +259,17 @@ object Fa {
         const val contents = "داخل فایل: {products} کالا، {photos} عکس، {movements} حرکت"
         const val storageNote = "داده‌ها روی همین گوشی هستند؛ هفته‌ای یک‌بار بکاپ بگیر."
         const val renumbered = "{count} کد کالا تکراری بود و شمارهٔ تازه گرفت."
+        const val barcodeConflicts = "{count} بارکد تکراری بود و فقط به یک کالا داده شد."
+        const val tooLarge = "این بکاپ از حد مجاز بزرگ‌تر است؛ فایل خراب است یا عکس‌های زیادی دارد."
+        const val photoTooLarge = "یکی از عکس‌های بکاپ از حد مجاز بزرگ‌تر است."
+        const val photosTooLarge = "حجم یا تعداد عکس‌های بکاپ از حد مجاز بیشتر است."
+        const val passwordLabel = "رمز بکاپ (اختیاری)"
+        const val passwordHint = "اگر رمز بگذاری، فایل بدون همین رمز باز نمی‌شود."
+        const val restorePassword = "رمز این فایل"
+        const val passwordRequired = "این فایل رمز دارد؛ رمز را بنویس."
+        const val passwordWrong = "رمز درست نیست یا فایل خراب شده."
+        const val passwordDamaged = "فایل رمزدار خراب یا ناقص است."
+        const val encryptedSummary = "رمزدار"
     }
 
     object scan {
@@ -272,6 +293,16 @@ object Fa {
 
     object errors {
         const val title = "مشکلی پیش آمد"
+        const val downgrade =
+            "این نسخهٔ برنامه از دیتابیس قدیمی‌تری استفاده می‌کند (نسخهٔ {old} در برابر {new}). " +
+                "اول بکاپ بگیر و برنامه را به‌روز کن؛ اگر بکاپ نداری، از دکمهٔ بازنشانی استفاده کن."
+        const val resetHint = "بازنشانی فقط وقتی درست است که بکاپ تازه داری؛ همهٔ داده‌های این گوشی پاک می‌شوند."
+        const val resetData = "بازنشانی داده‌ها"
+        const val resetTitle = "همهٔ داده‌ها پاک شوند؟"
+        const val resetBody =
+            "همهٔ کالاها، حرکات، عکس‌ها و تنظیمات این گوشی پاک می‌شوند و برنامه از صفر شروع می‌کند. " +
+                "این کار برگشت‌پذیر نیست؛ اگر بکاپ نداری، اول از گوشی خارج نشو و بکاپ بگیر."
+        const val resetting = "در حال بازنشانی…"
         const val saveFailed = "ذخیره نشد."
         const val duplicateCode = "این کد قبلاً استفاده شده."
         const val codeExhausted = "شمارهٔ خودکار کدها ته کشیده؛ یک کد دستی بگذار."

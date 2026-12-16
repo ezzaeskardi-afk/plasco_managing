@@ -122,6 +122,8 @@ class ProductRepo(private val helper: PlascoDb, private val hub: DataHub, privat
                     },
                 )
             }
+            // Bounded like the web: a lifetime of edits must not bloat a backup.
+            Maintenance.prunePriceHistory(db)
         }
         hub.reloadProducts()
         return updated

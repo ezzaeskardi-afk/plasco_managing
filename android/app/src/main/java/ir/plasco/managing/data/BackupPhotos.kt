@@ -23,17 +23,48 @@ internal object BackupPhotos {
     private const val PREFIX = "photos/"
     private const val SUFFIX = ".jpg"
     private const val MAX_ENTRIES = 40_000
-    private const val MAX_ENTRY_BYTES = 8 * 1024 * 1024
-    private const val MAX_TOTAL_BYTES = 512L * 1024 * 1024
+    private const val MAX_ENTRY_BYTES = 16 * 1024 * 1024
+    private const val MAX_TOTAL_BYTES = 1024L * 1024 * 1024
+
+    /**
+     * Fails before the first byte is written when the photos alone cannot fit
+     * the shared restore caps. A backup that this phone writes must always be
+     * one this app (and the web) can restore; otherwise "created" is a lie.
+     */
+    fun preflight(db: SQLiteDatabase) {
+        db.rawQuery(
+            "SELECT COUNT(*), " +
+                "COALESCE(MAX(MAX(LENGTH(thumb), LENGTH(full))), 0), " +
+                "COALESCE(SUM(LENGTH(thumb) + LENGTH(full)), 0) FROM photos",
+            null,
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return
+            val photos = cursor.getLong(0)
+            val largest = cursor.getLong(1)
+            val total = cursor.getLong(2)
+            if (photos * 2 > MAX_ENTRIES) throw BackupInvalidException("photos-too-many")
+            if (largest > MAX_ENTRY_BYTES) throw BackupInvalidException("photo-too-large")
+            if (total > MAX_TOTAL_BYTES) throw BackupInvalidException("photos-too-large")
+        }
+    }
 
     /** عکس‌ها را داخل ZIP می‌نویسد و تعداد عکس‌ها را برمی‌گرداند. */
     fun write(zip: ZipOutputStream, db: SQLiteDatabase): Int {
         var count = 0
+        var entries = 0
+        var total = 0L
         db.rawQuery("SELECT productId, thumb, full FROM photos", null).use { cursor ->
             while (cursor.moveToNext()) {
                 val productId = cursor.getString(0)
-                putEntry(zip, entryName(productId, THUMB), cursor.getBlob(1))
-                putEntry(zip, entryName(productId, FULL), cursor.getBlob(2))
+                for ((kind, index) in listOf(THUMB to 1, FULL to 2)) {
+                    val data = cursor.getBlob(index)
+                    entries += 1
+                    if (entries > MAX_ENTRIES) throw BackupInvalidException("photos-too-many")
+                    if (data.size > MAX_ENTRY_BYTES) throw BackupInvalidException("photo-too-large")
+                    total += data.size
+                    if (total > MAX_TOTAL_BYTES) throw BackupInvalidException("photos-too-large")
+                    putEntry(zip, entryName(productId, kind), data)
+                }
                 count += 1
             }
         }

@@ -39,9 +39,32 @@ interface CacheEntry {
 }
 
 const urlCache = new Map<string, CacheEntry>();
+/**
+ * Object URLs keep their Blob alive. A 5,000-product catalogue must not turn
+ * every visited thumbnail into a permanent few hundred KB; the least recently
+ * used entries are revoked beyond this cap.
+ */
+const MAX_CACHED_PHOTOS = 80;
 
 function cacheKey(productId: ID, kind: 'thumb' | 'full'): string {
   return `${productId}:${kind}`;
+}
+
+function touch(key: string, entry: CacheEntry): CacheEntry {
+  urlCache.delete(key);
+  urlCache.set(key, entry);
+  return entry;
+}
+
+function remember(key: string, entry: CacheEntry): void {
+  urlCache.set(key, entry);
+  while (urlCache.size > MAX_CACHED_PHOTOS) {
+    const oldest = urlCache.keys().next().value as string | undefined;
+    if (!oldest) break;
+    const stale = urlCache.get(oldest);
+    urlCache.delete(oldest);
+    if (stale) URL.revokeObjectURL(stale.url);
+  }
 }
 
 /**
@@ -49,9 +72,12 @@ function cacheKey(productId: ID, kind: 'thumb' | 'full'): string {
  * when the stored photo changes.
  */
 export function usePhotoUrl(productId: ID | undefined, kind: 'thumb' | 'full' = 'thumb') {
-  const [url, setUrl] = useState<string | undefined>(() =>
-    productId ? urlCache.get(cacheKey(productId, kind))?.url : undefined,
-  );
+  const [url, setUrl] = useState<string | undefined>(() => {
+    if (!productId) return undefined;
+    const key = cacheKey(productId, kind);
+    const cached = urlCache.get(key);
+    return cached ? touch(key, cached).url : undefined;
+  });
 
   useEffect(() => {
     if (!productId) {
@@ -74,12 +100,12 @@ export function usePhotoUrl(productId: ID | undefined, kind: 'thumb' | 'full' = 
       }
       const cached = urlCache.get(key);
       if (cached && cached.updatedAt === (photo?.updatedAt ?? 0)) {
-        setUrl(cached.url);
+        setUrl(touch(key, cached).url);
         return;
       }
       if (cached) URL.revokeObjectURL(cached.url);
       const next = URL.createObjectURL(blob);
-      urlCache.set(key, { url: next, updatedAt: photo?.updatedAt ?? 0 });
+      remember(key, { url: next, updatedAt: photo?.updatedAt ?? 0 });
       setUrl(next);
     });
     return () => {

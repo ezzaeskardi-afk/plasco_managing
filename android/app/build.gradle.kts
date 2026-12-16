@@ -5,8 +5,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// کلید امضای نسخهٔ release بیرون از مخزن نگه داشته می‌شود؛ اگر فایل نباشد
-// (کامپیوتر تازه، CI) ساخت debug کار می‌کند و نسخهٔ release بدون امضا می‌ماند.
+// کلید امضای نسخهٔ release بیرون از مخزن نگه داشته می‌شود. ساخت debug بدون آن
+// کار می‌کند، اما releaseِ بدون امضا قابل انتشار نیست؛ پس به‌جای تحویل بی‌صدا
+// یک APK بدون امضا، پایین‌تر با پیام روشن متوقف می‌شود.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
@@ -22,8 +23,8 @@ android {
         applicationId = "ir.plasco.managing"
         minSdk = 26
         targetSdk = 37
-        versionCode = 21
-        versionName = "2.0.4"
+        versionCode = 22
+        versionName = "2.1.0"
 
         // موتور بارکد ML Kit برای هر معماری یک کتابخانهٔ بومی ~۵ مگابایتی دارد
         // (libbarhopper_v3.so). گوشی‌های مغازه ARM هستند، پس فقط دو معماری واقعی
@@ -77,6 +78,19 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+// Never hand out an unsigned release APK/AAB as if it were shippable. Debug
+// builds and unit tests still work on a machine without the shop's key.
+gradle.taskGraph.whenReady {
+    val wantsRelease = allTasks.any { it.name.contains("Release") }
+    if (wantsRelease && !keystorePropertiesFile.exists()) {
+        throw GradleException(
+            "Release signing key is missing: put keystore.properties in android/ " +
+                "(storeFile, storePassword, keyAlias, keyPassword) before assembleRelease/bundleRelease. " +
+                "Debug builds do not need it.",
+        )
     }
 }
 

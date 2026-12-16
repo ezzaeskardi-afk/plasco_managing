@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { webcrypto } from 'node:crypto';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { SCHEMA_VERSION } from '@/app/version';
 import { createBackup, readBackup, restoreBackup, BackupInvalidError } from './backup';
+import { isEncryptedBackup } from './backupCrypto';
 import { PlascoDb } from './dexie';
 import { applyMovement } from './movements';
 import { rebuildStockLevels } from './rebuild';
@@ -9,6 +11,12 @@ import { createProduct, listProducts, setSettings, updateProduct } from './repos
 
 let db: PlascoDb;
 let dbIndex = 0;
+
+beforeAll(() => {
+  // jsdom exposes getRandomValues but not subtle; the backup envelope needs
+  // the real WebCrypto implementation Node provides.
+  if (!globalThis.crypto?.subtle) vi.stubGlobal('crypto', webcrypto);
+});
 
 beforeEach(async () => {
   dbIndex += 1;
@@ -45,6 +53,25 @@ async function seedUnreadablePhoto(productId: string, target: PlascoDb) {
   });
 }
 
+function zipData(data: unknown): Blob {
+  return new Blob([zipSync({ 'data.json': strToU8(JSON.stringify(data)) }) as unknown as BlobPart]);
+}
+
+function emptyTables() {
+  return {
+    brands: [],
+    categories: [],
+    locations: [],
+    products: [],
+    stockLevels: [],
+    movements: [],
+    priceChanges: [],
+    stockTakes: [],
+    stockTakeItems: [],
+    settings: [],
+  };
+}
+
 describe('backup and restore', () => {
   it('round-trips every table through replace mode', async () => {
     const product = await seedCatalogue(db);
@@ -77,8 +104,23 @@ describe('backup and restore', () => {
     expect(await db.priceChanges.count()).toBe(1);
   });
 
+  it('optionally password-protects a backup and refuses a wrong/missing password', async () => {
+    await seedCatalogue(db);
+    const { blob } = await createBackup(db, { password: 'shop secret' });
+
+    expect(await isEncryptedBackup(blob)).toBe(true);
+    await expect(readBackup(blob)).rejects.toMatchObject({ detail: 'password-required' });
+    await expect(readBackup(blob, { password: 'wrong' })).rejects.toMatchObject({
+      detail: 'password-wrong',
+    });
+
+    const { data } = await readBackup(blob, { password: 'shop secret' });
+    expect(data.tables.products).toHaveLength(1);
+    expect(data.tables.movements).toHaveLength(2);
+  });
+
   it('refuses a data.json that expands beyond the size cap', async () => {
-    const oversized = new Uint8Array(33 * 1024 * 1024);
+    const oversized = new Uint8Array(65 * 1024 * 1024);
     const blob = new Blob([zipSync({ 'data.json': oversized }) as unknown as BlobPart], {
       type: 'application/zip',
     });
@@ -180,6 +222,78 @@ describe('backup and restore', () => {
     } finally {
       await other.delete();
     }
+  });
+
+  it('uses a stable tie-break when both devices wrote the same timestamp', async () => {
+    const seeded = await seedCatalogue(db);
+    const local = await db.products.get(seeded.id);
+    if (!local) throw new Error('expected the seeded product');
+    const at = 5;
+    await db.products.put({
+      ...local,
+      name: 'AAA',
+      nameN: 'AAA',
+      barcodes: [],
+      updatedAt: at,
+    });
+    const incoming = {
+      ...local,
+      name: 'ZZZ',
+      nameN: 'ZZZ',
+      barcodes: [],
+      updatedAt: at,
+    };
+    const data = {
+      schemaVersion: SCHEMA_VERSION,
+      exportedAt: Date.now(),
+      tables: { ...emptyTables(), products: [incoming] },
+    };
+
+    await restoreBackup(zipData(data), 'merge', db);
+
+    // Both devices see the same canonical winner, not whichever file ran last.
+    expect((await db.products.get(seeded.id))?.name).toBe('ZZZ');
+  });
+
+  it('deduplicates a barcode conflict by the smallest product id', async () => {
+    const at = 1_000;
+    const first = {
+      id: 'aaa',
+      code: 'P-00001',
+      name: 'اول',
+      nameN: 'اول',
+      barcodes: ['6260000000012'],
+      packLabel: 'کارتن',
+      packSize: 1,
+      buyPrice: 1_000,
+      retailPrice: 2_000,
+      active: true,
+      createdAt: at,
+      updatedAt: at,
+    };
+    await db.products.put(first);
+    const incoming = {
+      ...first,
+      id: 'bbb',
+      code: 'P-00002',
+      name: 'دوم',
+      nameN: 'دوم',
+      updatedAt: at + 10,
+    };
+    const data = {
+      schemaVersion: SCHEMA_VERSION,
+      exportedAt: Date.now(),
+      tables: { ...emptyTables(), products: [incoming] },
+    };
+
+    const result = await restoreBackup(zipData(data), 'merge', db);
+
+    expect(result.barcodeConflicts).toBe(1);
+    expect((await db.products.get('aaa'))?.barcodes).toEqual(['6260000000012']);
+    // The loser keeps its row but loses the duplicate claim; bumping its
+    // timestamp carries that decision back to the other device.
+    expect((await db.products.get('bbb'))?.barcodes).toEqual([]);
+    expect((await db.products.get('bbb'))?.updatedAt).toBe(at + 11);
   });
 
   it('does not let a skipped incoming row reserve a code', async () => {

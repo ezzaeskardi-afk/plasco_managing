@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ClipboardList, Minus, Plus, ScanLine, Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBlocker, useNavigate, useParams, type BlockerFunction } from 'react-router-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { StockStack } from '@/components/common/StockStack';
 import { StepButton } from '@/components/common/QuantityInput';
@@ -216,6 +216,43 @@ export function StockTakeCountPage() {
     overscan: 8,
   });
 
+  // A number typed into the inline editor is not in the database yet. Leaving
+  // the page or switching products must not throw it away silently.
+  const draftValue = parseIntegerInput(draft);
+  const savedDraft = openId ? countedMap.get(openId)?.counted : undefined;
+  const hasUnsavedDraft =
+    openId != null && draft.trim() !== '' && draftValue !== savedDraft;
+  const allowLeaveRef = useRef(false);
+  const blocker = useBlocker(
+    useCallback<BlockerFunction>(
+      ({ currentLocation, nextLocation }) =>
+        !allowLeaveRef.current &&
+        hasUnsavedDraft &&
+        currentLocation.pathname !== nextLocation.pathname,
+      [hasUnsavedDraft],
+    ),
+  );
+
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    if (window.confirm(`${fa.stocktake.draftDiscardTitle}\n\n${fa.stocktake.draftDiscardBody}`)) {
+      allowLeaveRef.current = true;
+      blocker.proceed();
+    } else {
+      blocker.reset();
+    }
+  }, [blocker]);
+
+  useEffect(() => {
+    if (!hasUnsavedDraft) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedDraft]);
+
   if (!session) return <p className="text-crate">{fa.common.loading}</p>;
 
   if (session.status !== 'open') {
@@ -290,6 +327,10 @@ export function StockTakeCountPage() {
           .equals([session.id, target.id])
           .first();
         if (existing) await db.stockTakeItems.delete(existing.id);
+        if (openId === target.id) {
+          setOpenId(null);
+          setDraft('');
+        }
         closeScanTarget();
         if (next) setScanOpen(true);
         return;
@@ -301,6 +342,10 @@ export function StockTakeCountPage() {
       }
       // Same sane ceiling the phone's Int input implicitly has.
       await upsertCount(target.id, clampInt(parsed, 0, 9_999_999));
+      if (openId === target.id) {
+        setOpenId(null);
+        setDraft('');
+      }
       toastSuccess(fa.stocktake.scanned);
       closeScanTarget();
       if (next) setScanOpen(true);
@@ -315,6 +360,17 @@ export function StockTakeCountPage() {
   const bumpScan = (delta: number) => {
     const value = Math.max(0, (parseIntegerInput(scanDraft) ?? 0) + delta);
     setScanDraft(String(value));
+  };
+
+  /** Returns true when it is safe to replace the inline editor. */
+  const guardDraft = (): boolean => {
+    if (!hasUnsavedDraft) return true;
+    if (!window.confirm(`${fa.stocktake.draftDiscardTitle}\n\n${fa.stocktake.draftDiscardBody}`)) {
+      return false;
+    }
+    setOpenId(null);
+    setDraft('');
+    return true;
   };
 
   return (
@@ -342,7 +398,13 @@ export function StockTakeCountPage() {
             className="ps-10"
           />
         </div>
-        <Button variant="secondary" disabled={!products} onClick={() => setScanOpen(true)}>
+        <Button
+          variant="secondary"
+          disabled={!products}
+          onClick={() => {
+            if (guardDraft()) setScanOpen(true);
+          }}
+        >
           <ScanLine className="size-5" />
           {fa.scan.button}
         </Button>
@@ -386,7 +448,11 @@ export function StockTakeCountPage() {
                   size="sm"
                   variant={counted ? 'secondary' : 'default'}
                   onClick={() => {
-                    setOpenId(openId === product.id ? null : product.id);
+                    // Keep an open editor (and its unsaved number) until the
+                    // shopkeeper saves it or explicitly discards it.
+                    if (openId === product.id) return;
+                    if (!guardDraft()) return;
+                    setOpenId(product.id);
                     setDraft(counted ? String(counted.counted) : '');
                   }}
                 >
@@ -437,6 +503,9 @@ export function StockTakeCountPage() {
           variant="secondary"
           onClick={() => {
             if (!window.confirm(fa.stocktake.discardConfirm)) return;
+            // The whole session is going; do not let the router guard ask twice.
+            setOpenId(null);
+            setDraft('');
             const reopen = () =>
               db.stockTakes.update(session.id, { status: 'open', updatedAt: Date.now() });
             void db.stockTakes
@@ -455,7 +524,23 @@ export function StockTakeCountPage() {
       </div>
 
       {scanTarget ? (
-        <Sheet open onOpenChange={(next) => (next ? undefined : closeScanTarget())}>
+        <Sheet
+          open
+          onOpenChange={(next) => {
+            if (next) return;
+            const typed = scanDraft.trim();
+            if (typed && parseIntegerInput(scanDraft) !== existingScanCount?.counted) {
+              if (
+                !window.confirm(
+                  `${fa.stocktake.draftDiscardTitle}\n\n${fa.stocktake.draftDiscardBody}`,
+                )
+              ) {
+                return;
+              }
+            }
+            closeScanTarget();
+          }}
+        >
           <SheetContent title={displayProductName(scanTarget.name)}>
             <p dir="ltr" className="text-start text-[0.8rem] text-crate">
               {scanTarget.code}

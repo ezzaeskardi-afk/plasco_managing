@@ -1,13 +1,21 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import {
+  strFromU8,
+  strToU8,
+  Unzip,
+  UnzipInflate,
+  Zip,
+  ZipDeflate,
+  ZipPassThrough,
+} from 'fflate';
 import { z } from 'zod';
 import { SCHEMA_VERSION } from '@/app/version';
 import { formatProductCode } from '@/domain/codes';
 import { fa } from '@/i18n/fa';
 import { db, ensureDefaults, type PlascoDb } from './dexie';
-import type { Product } from './types';
 import { rebuildStockLevels } from './rebuild';
 import { getSettings, setSettings } from './repos';
-import type { ID } from './types';
+import type { ID, Product } from './types';
+import { BackupCryptoError, decryptBackup, encryptBackup, isEncryptedBackup } from './backupCrypto';
 
 export class BackupInvalidError extends Error {
   constructor(readonly detail?: string) {
@@ -16,11 +24,18 @@ export class BackupInvalidError extends Error {
   }
 }
 
-const MAX_BACKUP_FILE_BYTES = 512 * 1024 * 1024;
-const MAX_DATA_JSON_BYTES = 32 * 1024 * 1024;
-const MAX_PHOTO_ENTRY_BYTES = 8 * 1024 * 1024;
-const MAX_PHOTO_TOTAL_BYTES = 512 * 1024 * 1024;
-const MAX_PHOTO_ENTRIES = 40_000;
+/**
+ * Export and restore share these caps. A 5,000-product shop with two photos per
+ * product stays well inside them (the phone resizes a full photo to 800 px).
+ * They are deliberately larger than the old 512 MB total: a real catalogue
+ * could not be restored at that size even though the app happily wrote it.
+ */
+export const MAX_BACKUP_FILE_BYTES = 1024 * 1024 * 1024;
+export const MAX_DATA_JSON_BYTES = 64 * 1024 * 1024;
+export const MAX_PHOTO_ENTRY_BYTES = 16 * 1024 * 1024;
+export const MAX_PHOTO_TOTAL_BYTES = 1024 * 1024 * 1024;
+export const MAX_PHOTO_ENTRIES = 40_000;
+const ZIP_CHUNK_BYTES = 512 * 1024;
 
 const base = {
   id: z.string(),
@@ -149,26 +164,284 @@ export interface BackupSummary {
   bytes: number;
 }
 
+export interface BackupOptions {
+  /** Optional password; the archive becomes a PLSCENC1 envelope. */
+  password?: string;
+}
+
 function isPhotoEntry(name: string): boolean {
   return name.startsWith('photos/');
 }
 
-/**
- * Photos are stored as Blobs, but a stored value is not guaranteed to be one
- * (another implementation, an older row, a restore from elsewhere), so accept
- * every binary shape and fail with a readable error otherwise.
- */
-async function toBytes(value: unknown): Promise<Uint8Array> {
-  if (typeof Blob !== 'undefined' && value instanceof Blob) {
-    return new Uint8Array(await value.arrayBuffer());
+function concat(chunks: readonly Uint8Array[], total: number): Uint8Array {
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
   }
-  if (value instanceof Uint8Array) return value;
-  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  return out;
+}
+
+async function blobToBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === 'function') return new Uint8Array(await blob.arrayBuffer());
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(new BackupInvalidError('read-failed'));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+/** Size of a stored photo without copying its bytes. */
+function photoSize(value: unknown): number {
+  if (typeof Blob !== 'undefined' && value instanceof Blob) return value.size;
+  if (ArrayBuffer.isView(value)) return value.byteLength;
+  if (value instanceof ArrayBuffer) return value.byteLength;
   throw new BackupInvalidError('photo-unreadable');
 }
 
+function photoChunks(value: Blob | Uint8Array): AsyncGenerator<Uint8Array> {
+  if (!(typeof Blob !== 'undefined' && value instanceof Blob)) {
+    const bytes = value as Uint8Array;
+    return (async function* () {
+      if (bytes.byteLength === 0) {
+        yield new Uint8Array(0);
+        return;
+      }
+      for (let offset = 0; offset < bytes.byteLength; offset += ZIP_CHUNK_BYTES) {
+        yield bytes.subarray(offset, Math.min(bytes.byteLength, offset + ZIP_CHUNK_BYTES));
+      }
+    })();
+  }
+  return (async function* () {
+    if (value.size === 0) return;
+    for (let offset = 0; offset < value.size; offset += ZIP_CHUNK_BYTES) {
+      yield await blobToBytes(value.slice(offset, Math.min(value.size, offset + ZIP_CHUNK_BYTES)));
+    }
+  })();
+}
+
+interface ZipEntry {
+  name: string;
+  data: Uint8Array | Blob;
+  /** JPEGs are already compressed; the JSON gets deflate. */
+  compress: boolean;
+}
+
+/** Writes the ZIP in bounded chunks and returns a composite Blob. */
+async function zipEntries(entries: readonly ZipEntry[]): Promise<Blob> {
+  return new Promise<Blob>((resolve, reject) => {
+    const parts: BlobPart[] = [];
+    let total = 0;
+    let settled = false;
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(
+        error instanceof BackupInvalidError
+          ? error
+          : new BackupInvalidError(error instanceof Error ? error.message : 'zip-failed'),
+      );
+    };
+    const zip = new Zip((error, chunk, final) => {
+      if (settled) return;
+      if (error) {
+        fail(error);
+        return;
+      }
+      total += chunk.length;
+      if (total > MAX_BACKUP_FILE_BYTES) {
+        zip.terminate();
+        fail(new BackupInvalidError('backup-too-large'));
+        return;
+      }
+      parts.push(chunk);
+      if (final) {
+        settled = true;
+        resolve(new Blob(parts, { type: 'application/zip' }));
+      }
+    });
+
+    void (async () => {
+      try {
+        for (const entry of entries) {
+          const stream = entry.compress
+            ? new ZipDeflate(entry.name, { level: 6 })
+            : new ZipPassThrough(entry.name);
+          zip.add(stream);
+          // `instanceof Uint8Array` can fail across realms (jsdom's test
+          // environment is one), so treat anything that is not a Blob as bytes.
+          if (!(typeof Blob !== 'undefined' && entry.data instanceof Blob)) {
+            const bytes = entry.data as Uint8Array;
+            if (bytes.byteLength === 0) {
+              stream.push(new Uint8Array(0), true);
+              continue;
+            }
+            for (let offset = 0; offset < bytes.byteLength; offset += ZIP_CHUNK_BYTES) {
+              const end = Math.min(bytes.byteLength, offset + ZIP_CHUNK_BYTES);
+              stream.push(bytes.subarray(offset, end), end >= bytes.byteLength);
+            }
+          } else {
+            // Stream a stored photo in slices: the whole 800 px JPEG never has
+            // to be copied into one big Uint8Array.
+            for await (const chunk of photoChunks(entry.data)) {
+              stream.push(chunk, false);
+            }
+            // fflate treats a zero-length final push as the end of the file.
+            stream.push(new Uint8Array(0), true);
+          }
+        }
+        zip.end();
+      } catch (error) {
+        zip.terminate();
+        fail(error);
+      }
+    })();
+  });
+}
+
+interface OpenedBackup {
+  data: BackupData;
+  photos: Map<ID, { thumb?: Blob; full?: Blob }>;
+}
+
+/**
+ * Streams the ZIP from the input Blob, enforcing decompressed limits while the
+ * archive is read. Photo entries become Blobs, so restore does not have to hold
+ * one giant Uint8Array per photo.
+ */
+async function openBackup(file: Blob, options: BackupOptions = {}): Promise<OpenedBackup> {
+  let archive = file;
+  if (await isEncryptedBackup(file)) {
+    if (!options.password) throw new BackupInvalidError('password-required');
+    if (file.size > MAX_BACKUP_FILE_BYTES + 1024 * 1024) {
+      throw new BackupInvalidError('backup-too-large');
+    }
+    try {
+      archive = await decryptBackup(file, options.password);
+    } catch (error) {
+      if (error instanceof BackupCryptoError) throw new BackupInvalidError(error.code);
+      throw new BackupInvalidError(error instanceof Error ? error.message : 'decrypt-failed');
+    }
+  }
+  if (archive.size > MAX_BACKUP_FILE_BYTES) throw new BackupInvalidError('backup-too-large');
+
+  const dataChunks: Uint8Array[] = [];
+  let dataBytes = 0;
+  let sawData = false;
+  let photoEntries = 0;
+  let photoBytes = 0;
+  const photos = new Map<ID, { thumb?: Blob; full?: Blob }>();
+  let failure: BackupInvalidError | null = null;
+  const fail = (error: unknown) => {
+    if (failure) return;
+    failure =
+      error instanceof BackupInvalidError
+        ? error
+        : new BackupInvalidError(error instanceof Error ? error.message : 'invalid-archive');
+  };
+
+  const unzip = new Unzip((entry) => {
+    if (failure) return;
+    const name = entry.name;
+    const isData = name === 'data.json';
+    const isPhoto = isPhotoEntry(name);
+    if (!isData && !isPhoto) return; // ignore unrelated members
+    if (isPhoto) {
+      photoEntries += 1;
+      if (photoEntries > MAX_PHOTO_ENTRIES) {
+        fail(new BackupInvalidError('too-many-photos'));
+        return;
+      }
+    }
+    let bytes = 0;
+    let chunks: Uint8Array[] = [];
+    entry.ondata = (readError, chunk, final) => {
+      if (failure) return;
+      if (readError) {
+        fail(readError);
+        return;
+      }
+      bytes += chunk.length;
+      if (isData) {
+        if (bytes > MAX_DATA_JSON_BYTES) {
+          fail(new BackupInvalidError('data-json-too-large'));
+          return;
+        }
+      } else {
+        if (bytes > MAX_PHOTO_ENTRY_BYTES) {
+          fail(new BackupInvalidError('photo-too-large'));
+          return;
+        }
+        photoBytes += chunk.length;
+        if (photoBytes > MAX_PHOTO_TOTAL_BYTES) {
+          fail(new BackupInvalidError('photos-too-large'));
+          return;
+        }
+      }
+      chunks.push(chunk);
+      if (!final) return;
+      if (isData) {
+        if (sawData) {
+          fail(new BackupInvalidError('duplicate-data-json'));
+          return;
+        }
+        sawData = true;
+        dataChunks.push(...chunks);
+        dataBytes = bytes;
+        chunks = [];
+        return;
+      }
+      const match = /^photos\/(.+)-(thumb|full)\.jpg$/.exec(name);
+      if (!match) return;
+      const [, productId, kind] = match as unknown as [string, string, 'thumb' | 'full'];
+      const photo = photos.get(productId) ?? {};
+      photo[kind] = new Blob(chunks as unknown as BlobPart[], { type: 'image/jpeg' });
+      photos.set(productId, photo);
+    };
+    try {
+      entry.start();
+    } catch (readError) {
+      fail(readError);
+    }
+  });
+  unzip.register(UnzipInflate);
+
+  try {
+    for (let offset = 0; offset < archive.size; offset += ZIP_CHUNK_BYTES) {
+      if (failure) break;
+      const end = Math.min(archive.size, offset + ZIP_CHUNK_BYTES);
+      const chunk = await blobToBytes(archive.slice(offset, end));
+      unzip.push(chunk, end >= archive.size);
+    }
+  } catch (error) {
+    fail(error);
+  }
+  if (failure) throw failure;
+  if (!sawData) throw new BackupInvalidError('data.json missing');
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(strFromU8(concat(dataChunks, dataBytes)));
+  } catch (error) {
+    throw new BackupInvalidError(error instanceof Error ? error.message : 'bad json');
+  }
+  const result = backupSchema.safeParse(parsed);
+  if (!result.success) throw new BackupInvalidError(result.error.issues[0]?.message);
+  if (result.data.schemaVersion > SCHEMA_VERSION) {
+    throw new BackupInvalidError(
+      fa.importexport.backupNewer.replace('{version}', String(result.data.schemaVersion)),
+    );
+  }
+  return { data: result.data, photos };
+}
+
 /** ZIP containing data.json plus photos/<productId>-thumb.jpg / -full.jpg. */
-export async function createBackup(target: PlascoDb = db): Promise<{ blob: Blob; summary: BackupSummary }> {
+export async function createBackup(
+  target: PlascoDb = db,
+  options: BackupOptions = {},
+): Promise<{ blob: Blob; summary: BackupSummary }> {
   const [
     brands,
     categories,
@@ -212,17 +485,53 @@ export async function createBackup(target: PlascoDb = db): Promise<{ blob: Blob;
     },
   };
 
-  const files: Record<string, Uint8Array> = {
-    'data.json': strToU8(JSON.stringify(data)),
-  };
-  for (const photo of photos) {
-    files[`photos/${photo.productId}-thumb.jpg`] = await toBytes(photo.thumb);
-    files[`photos/${photo.productId}-full.jpg`] = await toBytes(photo.full);
+  const dataBytes = strToU8(JSON.stringify(data));
+  if (dataBytes.byteLength > MAX_DATA_JSON_BYTES) {
+    throw new BackupInvalidError('data-json-too-large');
   }
 
-  const zipped = zipSync(files, { level: 6 });
-  const blob = new Blob([zipped as unknown as BlobPart], { type: 'application/zip' });
+  // Preflight the photo caps before writing anything: an archive that restore
+  // would refuse must never be handed to the user as a successful backup.
+  if (photos.length * 2 > MAX_PHOTO_ENTRIES) throw new BackupInvalidError('too-many-photos');
+  let totalPhotoBytes = 0;
+  for (const photo of photos) {
+    const thumb = photoSize(photo.thumb);
+    const full = photoSize(photo.full);
+    if (thumb > MAX_PHOTO_ENTRY_BYTES || full > MAX_PHOTO_ENTRY_BYTES) {
+      throw new BackupInvalidError('photo-too-large');
+    }
+    totalPhotoBytes += thumb + full;
+    if (totalPhotoBytes > MAX_PHOTO_TOTAL_BYTES) {
+      throw new BackupInvalidError('photos-too-large');
+    }
+  }
 
+  const entries: ZipEntry[] = [{ name: 'data.json', data: dataBytes, compress: true }];
+  for (const photo of photos) {
+    entries.push({
+      name: `photos/${photo.productId}-thumb.jpg`,
+      data: photo.thumb as unknown as Blob | Uint8Array,
+      compress: false,
+    });
+    entries.push({
+      name: `photos/${photo.productId}-full.jpg`,
+      data: photo.full as unknown as Blob | Uint8Array,
+      compress: false,
+    });
+  }
+
+  const zipped = await zipEntries(entries);
+  let blob = zipped;
+  if (options.password) {
+    try {
+      blob = await encryptBackup(zipped, options.password);
+    } catch (error) {
+      // Encryption failures use the same readable codes as restore, so the UI
+      // can explain "this browser has no secure crypto" instead of a raw name.
+      if (error instanceof BackupCryptoError) throw new BackupInvalidError(error.code);
+      throw new BackupInvalidError(error instanceof Error ? error.message : 'encrypt-failed');
+    }
+  }
   return {
     blob,
     summary: {
@@ -234,84 +543,45 @@ export async function createBackup(target: PlascoDb = db): Promise<{ blob: Blob;
   };
 }
 
-/** Blob.arrayBuffer() is missing in some environments (older WebKit, jsdom). */
-async function blobToBytes(blob: Blob): Promise<Uint8Array> {
-  if (typeof blob.arrayBuffer === 'function') return new Uint8Array(await blob.arrayBuffer());
-  return new Promise<Uint8Array>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
-    reader.onerror = () => reject(new BackupInvalidError('read-failed'));
-    reader.readAsArrayBuffer(blob);
-  });
-}
-
-export async function readBackup(file: Blob): Promise<{
+export async function readBackup(
+  file: Blob,
+  options: BackupOptions = {},
+): Promise<{
   data: BackupData;
   photos: Map<ID, { thumb?: Uint8Array; full?: Uint8Array }>;
 }> {
-  if (file.size > MAX_BACKUP_FILE_BYTES) throw new BackupInvalidError('backup-too-large');
-
-  let photoEntries = 0;
-  let photoBytes = 0;
-  let entries: Record<string, Uint8Array>;
-  try {
-    entries = unzipSync(await blobToBytes(file), {
-      filter: (entry) => {
-        const size = entry.originalSize;
-        if (entry.name === 'data.json') {
-          if (size == null) throw new BackupInvalidError('archive-size-missing');
-          if (size > MAX_DATA_JSON_BYTES) throw new BackupInvalidError('data-json-too-large');
-          return true;
-        }
-        if (!isPhotoEntry(entry.name)) return false;
-        photoEntries += 1;
-        if (photoEntries > MAX_PHOTO_ENTRIES) throw new BackupInvalidError('too-many-photos');
-        if (size == null) throw new BackupInvalidError('archive-size-missing');
-        if (size > MAX_PHOTO_ENTRY_BYTES) throw new BackupInvalidError('photo-too-large');
-        photoBytes += size;
-        if (photoBytes > MAX_PHOTO_TOTAL_BYTES) throw new BackupInvalidError('photos-too-large');
-        return true;
-      },
-    });
-  } catch (error) {
-    if (error instanceof BackupInvalidError) throw error;
-    throw new BackupInvalidError(error instanceof Error ? error.message : 'unzip failed');
-  }
-  const dataEntry = entries['data.json'];
-  if (!dataEntry) throw new BackupInvalidError('data.json missing');
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(strFromU8(dataEntry));
-  } catch (error) {
-    throw new BackupInvalidError(error instanceof Error ? error.message : 'bad json');
-  }
-
-  const result = backupSchema.safeParse(parsed);
-  if (!result.success) throw new BackupInvalidError(result.error.issues[0]?.message);
-  // A file from a newer schema may carry tables and fields this build cannot
-  // load; refusing with a readable reason beats silently dropping shop data.
-  if (result.data.schemaVersion > SCHEMA_VERSION) {
-    throw new BackupInvalidError(
-      fa.importexport.backupNewer.replace('{version}', String(result.data.schemaVersion)),
-    );
-  }
-
+  const opened = await openBackup(file, options);
   const photos = new Map<ID, { thumb?: Uint8Array; full?: Uint8Array }>();
-  for (const [name, bytes] of Object.entries(entries)) {
-    if (!isPhotoEntry(name)) continue;
-    const match = /^photos\/(.+)-(thumb|full)\.jpg$/.exec(name);
-    if (!match) continue;
-    const [, productId, kind] = match as unknown as [string, string, 'thumb' | 'full'];
-    const entry = photos.get(productId) ?? {};
-    entry[kind] = bytes;
-    photos.set(productId, entry);
+  for (const [productId, kinds] of opened.photos) {
+    photos.set(productId, {
+      thumb: kinds.thumb ? await blobToBytes(kinds.thumb) : undefined,
+      full: kinds.full ? await blobToBytes(kinds.full) : undefined,
+    });
   }
-
-  return { data: result.data, photos };
+  return { data: opened.data, photos };
 }
 
-/** Merge keeps the newer row per id; movements are keyed by id too. */
+/** Stable JSON so equal timestamps resolve the same way on every device. */
+function stableStringify(value: unknown): string {
+  if (value === undefined) return 'null';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, item]) => item !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries
+    .map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`)
+    .join(',')}}`;
+}
+
+/** Merge rule shared with Android: newer wins, equal timestamps use a stable tie. */
+function shouldReplace<T extends { updatedAt?: number }>(existing: T, incoming: T): boolean {
+  const before = existing.updatedAt ?? 0;
+  const after = incoming.updatedAt ?? 0;
+  if (before !== after) return after > before;
+  return stableStringify(incoming) > stableStringify(existing);
+}
+
 async function mergeTable<T extends { id: string; updatedAt?: number }>(
   table: { get: (id: string) => Promise<T | undefined>; put: (row: T) => Promise<unknown> },
   rows: readonly T[],
@@ -319,7 +589,7 @@ async function mergeTable<T extends { id: string; updatedAt?: number }>(
   let written = 0;
   for (const row of rows) {
     const existing = await table.get(row.id);
-    if (!existing || (existing.updatedAt ?? 0) < (row.updatedAt ?? 0)) {
+    if (!existing || shouldReplace(existing, row)) {
       await table.put(row);
       written += 1;
     }
@@ -333,6 +603,55 @@ export interface RestoreResult {
   movements: number;
   /** Incoming products whose code was already taken by another id. */
   renumbered: number;
+  /** Duplicate barcode claims removed by the deterministic owner rule. */
+  barcodeConflicts: number;
+}
+
+/**
+ * One barcode can only point at one live product. The smallest product id keeps
+ * it; every other claimant loses it and gets `max(updatedAt)+1`, so both
+ * devices converge on the same owner even when they merge each other's files.
+ */
+async function resolveBarcodeConflicts(target: PlascoDb): Promise<number> {
+  const products = (await target.products.toArray()).filter((row) => !row.deletedAt);
+  const sorted = [...products].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const updates = new Map<ID, Product>();
+  let conflicts = 0;
+
+  for (const product of sorted) {
+    const unique = [...new Set(product.barcodes)];
+    if (unique.length !== product.barcodes.length) {
+      const row = { ...product, barcodes: unique };
+      updates.set(product.id, row);
+      conflicts += product.barcodes.length - unique.length;
+    }
+  }
+
+  const claims = new Map<string, Product[]>();
+  for (const product of sorted) {
+    const row = updates.get(product.id) ?? product;
+    for (const barcode of row.barcodes) {
+      const list = claims.get(barcode) ?? [];
+      list.push(row);
+      claims.set(barcode, list);
+    }
+  }
+
+  for (const [barcode, claimants] of claims) {
+    if (claimants.length < 2) continue;
+    const maxAt = Math.max(...claimants.map((row) => row.updatedAt ?? 0));
+    for (const loser of claimants.slice(1)) {
+      const row = updates.get(loser.id) ?? { ...loser, barcodes: [...loser.barcodes] };
+      const before = row.barcodes.length;
+      row.barcodes = row.barcodes.filter((item) => item !== barcode);
+      conflicts += before - row.barcodes.length;
+      row.updatedAt = Math.max(row.updatedAt ?? 0, maxAt + 1);
+      updates.set(loser.id, row);
+    }
+  }
+
+  for (const row of updates.values()) await target.products.put(row);
+  return conflicts;
 }
 
 /**
@@ -343,7 +662,7 @@ export interface RestoreResult {
 async function mergeProductsRenumbering(
   target: PlascoDb,
   incoming: readonly Product[],
-): Promise<number> {
+): Promise<{ renumbered: number; barcodeConflicts: number }> {
   const byCode = new Map((await target.products.toArray()).map((row) => [row.code, row.id]));
   let nextNo = (await getSettings(target)).nextProductNo;
   let renumbered = 0;
@@ -352,7 +671,7 @@ async function mergeProductsRenumbering(
     const existing = await target.products.get(row.id);
     // Decide the skip before touching the code map: a row this device already
     // has newer must not reserve a code or advance the sequence.
-    if (existing && existing.updatedAt >= row.updatedAt) continue;
+    if (existing && !shouldReplace(existing, row)) continue;
 
     const clash = byCode.get(row.code);
     let code = row.code;
@@ -375,17 +694,20 @@ async function mergeProductsRenumbering(
   }
 
   if (renumbered > 0) await setSettings({ nextProductNo: nextNo }, target);
-  return renumbered;
+  const barcodeConflicts = await resolveBarcodeConflicts(target);
+  return { renumbered, barcodeConflicts };
 }
 
 export async function restoreBackup(
   file: Blob,
   mode: 'replace' | 'merge',
   target: PlascoDb = db,
+  options: BackupOptions = {},
 ): Promise<RestoreResult> {
-  const { data, photos } = await readBackup(file);
+  const { data, photos } = await openBackup(file, options);
   const t = data.tables;
   let renumbered = 0;
+  let barcodeConflicts = 0;
 
   if (mode === 'replace') {
     await target.transaction(
@@ -428,6 +750,7 @@ export async function restoreBackup(
         await target.categories.bulkPut(t.categories);
         await target.locations.bulkPut(t.locations);
         await target.products.bulkPut(t.products);
+        barcodeConflicts = await resolveBarcodeConflicts(target);
         await target.stockLevels.bulkPut(t.stockLevels);
         await target.movements.bulkPut(t.movements);
         await target.priceChanges.bulkPut(t.priceChanges);
@@ -449,13 +772,11 @@ export async function restoreBackup(
         // Photos ride in the same transaction too: a crash never leaves data
         // from the new file with photos from the old one.
         for (const [productId, kinds] of photos) {
-          const thumb = kinds.thumb;
-          const full = kinds.full;
-          if (!thumb || !full) continue;
+          if (!kinds.thumb || !kinds.full) continue;
           await target.photos.put({
             productId,
-            thumb: new Blob([thumb as unknown as BlobPart]),
-            full: new Blob([full as unknown as BlobPart]),
+            thumb: kinds.thumb,
+            full: kinds.full,
             updatedAt: data.exportedAt,
           });
         }
@@ -483,7 +804,9 @@ export async function restoreBackup(
         await mergeTable(target.brands, t.brands);
         await mergeTable(target.categories, t.categories);
         await mergeTable(target.locations, t.locations);
-        renumbered = await mergeProductsRenumbering(target, t.products);
+        const merged = await mergeProductsRenumbering(target, t.products);
+        renumbered = merged.renumbered;
+        barcodeConflicts = merged.barcodeConflicts;
         // A merge keeps this device's settings but must never let its product
         // counter lag behind codes that arrived in the file.
         const incomingNext = t.settings.find((row) => row.key === 'nextProductNo')?.value;
@@ -513,15 +836,13 @@ export async function restoreBackup(
           });
         }
         for (const [productId, kinds] of photos) {
-          const thumb = kinds.thumb;
-          const full = kinds.full;
-          if (!thumb || !full) continue;
+          if (!kinds.thumb || !kinds.full) continue;
           const existing = await target.photos.get(productId);
           if (existing && existing.updatedAt > data.exportedAt) continue;
           await target.photos.put({
             productId,
-            thumb: new Blob([thumb as unknown as BlobPart]),
-            full: new Blob([full as unknown as BlobPart]),
+            thumb: kinds.thumb,
+            full: kinds.full,
             updatedAt: data.exportedAt,
           });
         }
@@ -530,5 +851,11 @@ export async function restoreBackup(
     );
   }
 
-  return { mode, products: t.products.length, movements: t.movements.length, renumbered };
+  return {
+    mode,
+    products: t.products.length,
+    movements: t.movements.length,
+    renumbered,
+    barcodeConflicts,
+  };
 }

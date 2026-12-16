@@ -1,4 +1,4 @@
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { createHashRouter, Navigate, RouterProvider } from 'react-router-dom';
 import { AppShell } from './AppShell';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { ProductsPage } from '@/features/products/ProductsPage';
@@ -18,30 +18,36 @@ import { StatusPage } from '@/features/settings/StatusPage';
 import { LabelsPage } from '@/features/settings/LabelsPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
 
+/**
+ * A data router (not a plain <HashRouter>) because the unsaved-change guards on
+ * the product form and stock-take use `useBlocker`, which only exists there.
+ * The hash keeps the build usable from any sub-path, exactly as before.
+ */
+const router = createHashRouter([
+  {
+    element: <AppShell />,
+    children: [
+      { index: true, element: <DashboardPage /> },
+      { path: 'products', element: <ProductsPage /> },
+      { path: 'products/new', element: <ProductFormPage /> },
+      { path: 'products/:id', element: <ProductDetailPage /> },
+      { path: 'products/:id/edit', element: <ProductFormPage /> },
+      { path: 'stock/:op', element: <StockOpPage /> },
+      { path: 'movements', element: <MovementsPage /> },
+      { path: 'stocktake', element: <StockTakeListPage /> },
+      { path: 'stocktake/new', element: <StockTakeNewPage /> },
+      { path: 'stocktake/:id', element: <StockTakeCountPage /> },
+      { path: 'stocktake/:id/review', element: <StockTakeReviewPage /> },
+      { path: 'more', element: <MorePage /> },
+      { path: 'more/labels', element: <LabelsPage /> },
+      { path: 'more/data', element: <DataPage /> },
+      { path: 'more/settings', element: <SettingsPage /> },
+      { path: 'more/status', element: <StatusPage /> },
+      { path: '*', element: <Navigate to="/" replace /> },
+    ],
+  },
+]);
+
 export function AppRouter() {
-  return (
-    <HashRouter>
-      <Routes>
-        <Route element={<AppShell />}>
-          <Route index element={<DashboardPage />} />
-          <Route path="products" element={<ProductsPage />} />
-          <Route path="products/new" element={<ProductFormPage />} />
-          <Route path="products/:id" element={<ProductDetailPage />} />
-          <Route path="products/:id/edit" element={<ProductFormPage />} />
-          <Route path="stock/:op" element={<StockOpPage />} />
-          <Route path="movements" element={<MovementsPage />} />
-          <Route path="stocktake" element={<StockTakeListPage />} />
-          <Route path="stocktake/new" element={<StockTakeNewPage />} />
-          <Route path="stocktake/:id" element={<StockTakeCountPage />} />
-          <Route path="stocktake/:id/review" element={<StockTakeReviewPage />} />
-          <Route path="more" element={<MorePage />} />
-          <Route path="more/labels" element={<LabelsPage />} />
-          <Route path="more/data" element={<DataPage />} />
-          <Route path="more/settings" element={<SettingsPage />} />
-          <Route path="more/status" element={<StatusPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
-    </HashRouter>
-  );
+  return <RouterProvider router={router} />;
 }

@@ -136,6 +136,7 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.System,
     val nextProductNo: Int = 1,
     val lastBackupAt: Long? = null,
+    val costLockPinHash: String? = null,
     val costLockEnabled: Boolean = false,
     // همان پیش‌فرض‌های نسخهٔ وب (DEFAULT_SETTINGS)
     val deviceName: String = "دستگاه اصلی",

@@ -1,13 +1,17 @@
 package ir.plasco.managing.data
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * همهٔ سرویس‌های برنامه در یک جا. عمداً بدون کتابخانهٔ تزریق وابستگی:
  * برنامهٔ یک‌نفره، ساختار ساده‌تر بهتر است.
  */
 class AppContainer(context: Context) {
-    val db: PlascoDb = PlascoDb(context.applicationContext)
+    private val appContext = context.applicationContext
+    val db: PlascoDb = PlascoDb(appContext)
     val hub: DataHub = DataHub(db)
     val stock: StockRepo = StockRepo(db, hub)
     val products: ProductRepo = ProductRepo(db, hub, stock)
@@ -15,9 +19,32 @@ class AppContainer(context: Context) {
     val labels: LabelRepo = LabelRepo(db, hub)
     val settings: SettingsRepo = SettingsRepo(db, hub)
     val backup: BackupRepo = BackupRepo(db, hub, stock)
+    val drafts: StockTakeDrafts = StockTakeDrafts(appContext)
+    val costLock: CostLock = CostLock()
 
     /** یک بار در شروع برنامه؛ جدول‌ها ساخته و همه‌چیز خوانده می‌شود. */
     suspend fun boot() {
+        // Old installs may carry an unbounded history written before the cap;
+        // prune on the first open, then writes keep it bounded.
+        withContext(Dispatchers.IO) { Maintenance.prunePriceHistory(db.writableDatabase) }
         hub.reloadAll()
+    }
+
+    /**
+     * Only a database that cannot be opened safely (a newer schema, corruption)
+     * offers a reset. A transient boot error must not wipe the shop.
+     */
+    fun canResetAfterBootFailure(error: Throwable): Boolean =
+        error is DatabaseDowngradeException || error is SQLiteException
+
+    /**
+     * Guarded factory reset for the boot error screen. The caller confirms that
+     * a backup exists; after deletion the next open seeds the default locations
+     * and settings, and `boot()` repopulates the in-memory hub.
+     */
+    suspend fun resetDatabaseAndBoot() {
+        withContext(Dispatchers.IO) { db.resetDatabase() }
+        costLock.lock()
+        boot()
     }
 }

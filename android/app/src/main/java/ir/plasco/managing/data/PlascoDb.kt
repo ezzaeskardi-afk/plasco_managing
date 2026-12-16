@@ -5,12 +5,15 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import ir.plasco.managing.domain.normalizeFa
 import ir.plasco.managing.model.ThemeMode
+import java.io.File
 
 /**
  * همان جدول‌های نسخهٔ وب (Dexie schema v2) روی SQLite گوشی.
  * هیچ نوشتنی مستقیم روی `stockLevels` نمی‌رود؛ فقط موتور حرکات آن را عوض می‌کند.
  */
 class PlascoDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
+
+    private val appContext: Context = context.applicationContext
 
     init {
         // WAL: نوشتنِ هر حرکت یک fsync کامل روی فایل اصلی لازم ندارد و خواندن‌ها
@@ -30,9 +33,39 @@ class PlascoDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // نسخهٔ ۲ فقط جدول عکس‌ها را اضافه می‌کند؛ بقیهٔ جدول‌ها دست‌نخورده می‌مانند.
+        // نسخهٔ ۲ جدول عکس‌ها و نسخهٔ ۳ هش رمز قفل قیمت را اضافه می‌کند؛ بقیهٔ
+        // جدول‌ها دست‌نخورده می‌مانند تا بکاپ دو نسخه سازگار بماند.
         if (oldVersion < 2) db.execSQL(PHOTOS_TABLE)
+        if (oldVersion < 3) db.execSQL("ALTER TABLE settings ADD COLUMN costLockPinHash TEXT")
     }
+
+    /**
+     * Opening a database written by a newer build must fail loudly, not let
+     * SQLite reinterpret columns. The boot screen offers a guarded reset;
+     * silently deleting the shop's data is never acceptable.
+     */
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        throw DatabaseDowngradeException(oldVersion, newVersion)
+    }
+
+    /**
+     * Last resort for the boot error screen: drop this database (including WAL
+     * sidecars) after the user confirms, then let the next open seed defaults.
+     * Callers close the helper first; an explicit backup is still the only way
+     * to keep the old rows.
+     */
+    fun resetDatabase() {
+        close()
+        val path = appContext.getDatabasePath(NAME)
+        appContext.deleteDatabase(NAME)
+        // deleteDatabase handles -wal/-shm on modern Android; remove any leftover
+        // journal explicitly so a stale file cannot be replayed into the new DB.
+        listOf("$path-journal", "$path-wal", "$path-shm").forEach { File(it).delete() }
+    }
+
+    /** Temp file for backup ZIPs; never keeps a whole archive in RAM. */
+    fun cacheFile(prefix: String, suffix: String): File =
+        File.createTempFile(prefix, suffix, appContext.cacheDir)
 
     /**
      * سه مکان پیش‌فرض و ردیف تنظیمات — عیناً همان پیش‌فرض‌های نسخهٔ وب
@@ -73,7 +106,7 @@ class PlascoDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
 
     companion object {
         const val NAME = "plasco-managing.db"
-        const val VERSION = 2
+        const val VERSION = 3
 
         /** همان شناسه‌های نسخهٔ وب — وگرنه بازیابی بکاپ، مکان‌ها را دوباره می‌سازد. */
         val DEFAULT_LOCATIONS: List<Pair<String, String>> = listOf(
@@ -173,13 +206,17 @@ class PlascoDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
             """            CREATE TABLE settings (
               id INTEGER PRIMARY KEY CHECK (id = 1), shopName TEXT NOT NULL,
               currencyLabel TEXT NOT NULL, textScale REAL NOT NULL, theme TEXT NOT NULL,
-              nextProductNo INTEGER NOT NULL, lastBackupAt INTEGER,
+              nextProductNo INTEGER NOT NULL, lastBackupAt INTEGER, costLockPinHash TEXT,
               costLockEnabled INTEGER NOT NULL, deviceName TEXT NOT NULL, devicePrefix TEXT NOT NULL
             )
             """.trimIndent(),
         )
     }
 }
+
+/** Database written by a newer app build; only a guarded reset can open it. */
+class DatabaseDowngradeException(val oldVersion: Int, val newVersion: Int) :
+    Exception("DatabaseDowngrade:$oldVersion:$newVersion")
 
 /** یک نام فارسی را برای ذخیره آماده می‌کند (ستون nameN). */
 fun nameKeyOf(name: String): String = normalizeFa(name)

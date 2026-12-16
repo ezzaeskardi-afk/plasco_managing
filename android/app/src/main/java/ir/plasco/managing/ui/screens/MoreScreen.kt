@@ -13,7 +13,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -107,25 +106,7 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                 // قفل قیمت خرید مثل نسخهٔ وب: عددهای پولی خانه «•••» می‌شوند و
                 // فیلد «قیمت خرید» در ویرایش کالا پنهان می‌ماند. فوری ذخیره می‌شود
                 // (مثل رنگ و اندازهٔ متن)؛ دکمهٔ «ذخیره» مال اسم فروشگاه و واحد پول است.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(Fa.more.costLock, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            Fa.more.costLockHint,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Switch(
-                        checked = settings.costLockEnabled,
-                        onCheckedChange = { value ->
-                            scope.launch {
-                                container.settings.update { current -> current.copy(costLockEnabled = value) }
-                            }
-                        },
-                    )
-                }
+                CostLockPanel(settings)
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = {

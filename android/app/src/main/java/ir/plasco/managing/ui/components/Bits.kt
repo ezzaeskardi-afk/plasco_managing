@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -426,7 +426,7 @@ fun BreakdownRow(
         }
         Spacer(Modifier.width(8.dp))
         Icon(
-            Icons.Filled.KeyboardArrowLeft,
+            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )

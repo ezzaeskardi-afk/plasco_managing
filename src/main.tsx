@@ -9,7 +9,7 @@ import { StartupError } from './app/StartupError';
 import { PwaUpdate } from './app/PwaUpdate';
 import { logError } from './app/errorLog';
 import { askPersistOnFirstRun } from './app/persistStorage';
-import { ensureDefaults } from './db/dexie';
+import { ensureDefaults, isVersionDowngrade } from './db/dexie';
 
 document.documentElement.lang = 'fa';
 document.documentElement.dir = 'rtl';
@@ -40,7 +40,7 @@ function showStartupError(error: unknown): void {
   if (!container) return;
   createRoot(container).render(
     <StrictMode>
-      <StartupError message={message} />
+      <StartupError message={message} canReset={isVersionDowngrade(error)} />
     </StrictMode>,
   );
 }

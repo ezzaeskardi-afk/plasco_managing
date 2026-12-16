@@ -151,6 +151,7 @@ fun Cursor.toSettings(): Settings = Settings(
     theme = ThemeMode.entries.firstOrNull { it.wire == text("theme") } ?: ThemeMode.System,
     nextProductNo = getInt(getColumnIndexOrThrow("nextProductNo")),
     lastBackupAt = if (isNull(getColumnIndexOrThrow("lastBackupAt"))) null else getLong(getColumnIndexOrThrow("lastBackupAt")),
+    costLockPinHash = optText("costLockPinHash"),
     costLockEnabled = getInt(getColumnIndexOrThrow("costLockEnabled")) != 0,
     deviceName = text("deviceName"),
     devicePrefix = text("devicePrefix"),

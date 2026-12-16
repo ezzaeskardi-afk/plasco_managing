@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +27,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,14 +107,20 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 fun AppRoot(container: AppContainer) {
     val settings by container.hub.settings.collectAsStateWithLifecycle()
     val loaded by container.hub.loaded.collectAsStateWithLifecycle()
-    var bootError by remember { mutableStateOf<String?>(null) }
+    var bootError by remember { mutableStateOf<Throwable?>(null) }
 
     LaunchedEffect(Unit) {
         try {
             container.boot()
         } catch (error: Throwable) {
-            bootError = error.message ?: Fa.errors.failed
+            bootError = error
         }
+    }
+
+    // Same rule as the web provider: turning the lock off must also end the
+    // unlocked session, so re-enabling it starts locked.
+    LaunchedEffect(settings.costLockEnabled) {
+        if (!settings.costLockEnabled) container.costLock.lock()
     }
 
     PlascoTheme(mode = settings.theme, textScale = settings.textScale) {
@@ -136,8 +144,13 @@ fun AppRoot(container: AppContainer) {
             LocalShowMessage provides showMessage,
         ) {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                if (bootError != null) {
-                    BootErrorScreen(bootError ?: Fa.errors.failed)
+                val failure = bootError
+                if (failure != null) {
+                    BootErrorScreen(
+                        error = failure,
+                        canReset = container.canResetAfterBootFailure(failure),
+                        onRecovered = { bootError = null },
+                    )
                 } else {
                     // پوسته (نوار پایین و Scaffold) از همان فریم اول می‌آید؛ فقط
                     // محتوا تا خواندن داده صبر می‌کند. قبلاً کل صفحه یک متن
@@ -307,13 +320,78 @@ private fun BottomBar(navController: NavHostController, route: String?) {
 }
 
 @Composable
-private fun BootErrorScreen(message: String) {
+private fun BootErrorScreen(error: Throwable, canReset: Boolean, onRecovered: () -> Unit) {
+    val container = LocalAppContainer.current
+    val scope = rememberCoroutineScope()
+    var confirmReset by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var resetError by remember { mutableStateOf<String?>(null) }
+    val message = when (error) {
+        is ir.plasco.managing.data.DatabaseDowngradeException ->
+            Fa.errors.downgrade
+                .replace("{old}", error.oldVersion.toString())
+                .replace("{new}", error.newVersion.toString())
+        else -> error.message ?: Fa.errors.failed
+    }
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
         Text(Fa.errors.title, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(8.dp))
         Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (canReset) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                Fa.errors.resetHint,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            androidx.compose.material3.OutlinedButton(
+                enabled = !busy,
+                onClick = { confirmReset = true },
+            ) { Text(Fa.errors.resetData) }
+            resetError?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
+            if (busy) {
+                Spacer(Modifier.height(8.dp))
+                Text(Fa.errors.resetting, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+
+    if (confirmReset) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!busy) confirmReset = false },
+            title = { Text(Fa.errors.resetTitle) },
+            text = { Text(Fa.errors.resetBody) },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        confirmReset = false
+                        busy = true
+                        resetError = null
+                        scope.launch {
+                            try {
+                                container.resetDatabaseAndBoot()
+                                onRecovered()
+                            } catch (recovery: Throwable) {
+                                resetError = recovery.message ?: Fa.errors.failed
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                ) { Text(Fa.errors.resetData) }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { confirmReset = false }) { Text(Fa.common.cancel) }
+            },
+        )
     }
 }
 

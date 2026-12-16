@@ -48,6 +48,9 @@ export default defineConfig({
         globIgnores: ['preview.html'],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         navigateFallback: 'index.html',
+        // Each release kept the previous precache under a new bucket; without
+        // this, an installed phone accumulated old JS/CSS forever.
+        cleanupOutdatedCaches: true,
       },
       devOptions: { enabled: false },
     }),

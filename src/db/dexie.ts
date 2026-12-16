@@ -102,6 +102,24 @@ export class PlascoDb extends Dexie {
 
 export const db = new PlascoDb();
 
+/**
+ * A store written by a newer app cannot be opened by an older one. The error
+ * text is not part of Dexie's API, so this helper keeps the check in one place.
+ */
+export function isVersionDowngrade(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    error.name === 'VersionError' ||
+    /lower version|newer version|incompatible.*version|version.*incompatible/i.test(error.message)
+  );
+}
+
+/** Last resort on the boot error screen: wipe this device and open fresh. */
+export async function resetDatabase(): Promise<void> {
+  db.close();
+  await db.delete();
+}
+
 /** Idempotent defaults: safe to call after a restore or on every boot. */
 export async function ensureDefaults(target: PlascoDb = db): Promise<void> {
   const now = Date.now();

@@ -1,8 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ImagePlus, ScanLine, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useBlocker, useNavigate, useParams, type BlockerFunction } from 'react-router-dom';
 import { z } from 'zod';
 import { Section } from '@/components/common/Kpi';
 import { NumberField } from '@/components/common/NumberField';
@@ -147,12 +147,43 @@ export function ProductFormPage() {
     setValue,
     setError,
     watch,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: EMPTY });
 
   const packSize = Math.max(1, parseIntegerInput(watch('packSize')) ?? 1);
   const packLabel = watch('packLabel') || DEFAULT_PACK_LABEL;
   const existingPhotoUrl = usePhotoUrl(isEdit ? id : undefined, 'thumb');
+  const allowLeaveRef = useRef(false);
+  const hasUnsaved = isDirty || photoFile != null || photoCleared || openingPieces > 0;
+  const shouldBlock = useCallback<BlockerFunction>(
+    ({ currentLocation, nextLocation }) =>
+      !allowLeaveRef.current &&
+      hasUnsaved &&
+      currentLocation.pathname !== nextLocation.pathname,
+    [hasUnsaved],
+  );
+  const blocker = useBlocker(shouldBlock);
+
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    if (window.confirm(`${fa.products.discardTitle}\n\n${fa.products.discardBody}`)) {
+      allowLeaveRef.current = true;
+      blocker.proceed();
+    } else {
+      blocker.reset();
+    }
+  }, [blocker]);
+
+  // Closing the tab/app has no router navigation to block; ask the browser.
+  useEffect(() => {
+    if (!hasUnsaved) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsaved]);
   const previewUrl = useMemo(
     () => (photoFile ? URL.createObjectURL(photoFile) : undefined),
     [photoFile],
@@ -205,6 +236,7 @@ export function ProductFormPage() {
       if (product.deletedAt != null) {
         // A deleted row must not stay editable through an old bookmark; the
         // detail page explains the state and offers restore.
+        allowLeaveRef.current = true;
         navigate(`/products/${id}`, { replace: true });
         return;
       }
@@ -256,8 +288,10 @@ export function ProductFormPage() {
         setOpeningPieces(0);
         setPhotoFile(null);
         setPhotoCleared(false);
+        allowLeaveRef.current = false;
         return;
       }
+      allowLeaveRef.current = true;
       navigate(isEdit && id ? `/products/${id}` : '/products');
     } catch (error) {
       if (error instanceof DuplicateCodeError) {

@@ -300,8 +300,19 @@ private fun BottomBar(navController: NavHostController, route: String?) {
                         navController.graph.findStartDestination().id
                     }.getOrNull() ?: return@NavigationBarItem
                     if (tab.route == Routes.MovementNew) {
-                        // تپ‌های پیاپی «＋» نباید چند فرم خالی روی هم بچیند.
-                        navController.navigate(Routes.movementNew()) { launchSingleTop = true }
+                        // روی خود فرم حرکت، تپ دوباره نباید ورودی‌های نیمه‌کاره را
+                        // پاک کند.
+                        if (route?.startsWith(Routes.MovementNew) == true) return@NavigationBarItem
+                        // «ثبت» مثل بقیهٔ تب‌ها اول پشتهٔ تب فعلی را با ذخیرهٔ
+                        // وضعیتش کنار می‌گذارد. قبلاً این تب popUpTo نداشت و فرم
+                        // حرکت را روی پشتهٔ «کالاها» سوار می‌کرد؛ بعد تپ «کالاها»
+                        // همان پشتهٔ ذخیره‌شده را با فرم حرکت در بالا برمی‌گرداند
+                        // و نوار پایین «قفل‌شده» به نظر می‌رسید. restoreState ندارد
+                        // تا هر بار فرم تازه باز شود.
+                        navController.navigate(Routes.movementNew()) {
+                            popUpTo(startId) { saveState = true }
+                            launchSingleTop = true
+                        }
                     } else {
                         // هر تب وضعیت خودش (اسکرول و جست‌وجو) را نگه می‌دارد؛
                         // برگشت به تب قبلی همان لحظه می‌آید، نه از صفر.

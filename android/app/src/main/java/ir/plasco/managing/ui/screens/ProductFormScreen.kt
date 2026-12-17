@@ -28,13 +28,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.plasco.managing.data.InsufficientStockException
 import ir.plasco.managing.data.LocationHasStockException
 import ir.plasco.managing.data.NewProduct
+import ir.plasco.managing.domain.cartonPieces
 import ir.plasco.managing.domain.findProductByBarcode
 import ir.plasco.managing.domain.displayProductName
 import ir.plasco.managing.domain.formatNumber
 import ir.plasco.managing.domain.normalizeBarcode
 import ir.plasco.managing.domain.parseBarcodeList
 import ir.plasco.managing.domain.parseIntegerInput
-import ir.plasco.managing.domain.piecesFrom
 import ir.plasco.managing.model.ID
 import ir.plasco.managing.ui.Fa
 import ir.plasco.managing.ui.LocalAppContainer
@@ -80,17 +80,17 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     var wholesale by rememberSaveable(key) {
         mutableStateOf(existing?.wholesalePrice?.let { formatNumber(it) }.orEmpty())
     }
-    var packLabel by rememberSaveable(key) { mutableStateOf(existing?.packLabel ?: "کارتن") }
     var packSize by rememberSaveable(key) { mutableStateOf(existing?.packSize?.toString() ?: "1") }
-    var minStock by rememberSaveable(key) { mutableStateOf(existing?.minStock?.toString().orEmpty()) }
     var note by rememberSaveable(key) { mutableStateOf(existing?.note.orEmpty()) }
     var barcodes by rememberSaveable(key) { mutableStateOf(existing?.barcodes?.joinToString("\n").orEmpty()) }
     var scanOpen by remember { mutableStateOf(false) }
     var brandId by rememberSaveable(key) { mutableStateOf(existing?.brandId.orEmpty()) }
     var categoryId by rememberSaveable(key) { mutableStateOf(existing?.categoryId.orEmpty()) }
+    var newCategory by rememberSaveable(key) { mutableStateOf("") }
+    var categoryBusy by remember { mutableStateOf(false) }
     var photoPending by remember(key) { mutableStateOf<ByteArray?>(null) }
     var photoCleared by rememberSaveable(key) { mutableStateOf(false) }
-    var packsIn by rememberSaveable(key) { mutableStateOf("") }
+    var cartonsIn by rememberSaveable(key) { mutableStateOf("") }
     var piecesIn by rememberSaveable(key) { mutableStateOf("") }
     var locationId by rememberSaveable(key) { mutableStateOf(locations.firstOrNull()?.id.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
@@ -104,6 +104,33 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         }
     }
 
+    // ساخت دسته همان‌جا در فرم؛ قبلاً فقط در «بیشتر» بود و اگر دسته‌ای نبود
+    // فرم هیچ راهی برای ساختنش نشان نمی‌داد.
+    fun addCategory() {
+        val name = newCategory.trim()
+        if (name.isEmpty() || categoryBusy) return
+        categoryBusy = true
+        scope.launch {
+            try {
+                val created = container.labels.addCategory(name)
+                categoryId = created.id
+                newCategory = ""
+                showMessage(Fa.products.categoryAdded)
+            } catch (error: Throwable) {
+                showMessage(messageFor(error))
+            } finally {
+                categoryBusy = false
+            }
+        }
+    }
+
+    val entrySize = (parseIntegerInput(packSize) ?: 1).coerceAtLeast(1)
+    val entryPieces = cartonPieces(
+        parseIntegerInput(cartonsIn) ?: 0,
+        entrySize,
+        parseIntegerInput(piecesIn) ?: 0,
+    )
+
     fun save() {
         // هیچ فیلدی اجباری نیست (AGENTS.md بخش ۲۵): نام خالی هم ذخیره می‌شود و
         // فهرست‌ها «بدون نام» نشان می‌دهند؛ فقط عیب واقعی جلوی ذخیره را می‌گیرد.
@@ -112,7 +139,6 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         val parsedBuy = if (buyPrice.isBlank()) 0 else parseIntegerInput(buyPrice)
         val parsedRetail = if (retailPrice.isBlank()) 0 else parseIntegerInput(retailPrice)
         val parsedWholesale = if (wholesale.isBlank()) null else parseIntegerInput(wholesale)
-        val parsedMinStock = if (minStock.isBlank()) null else parseIntegerInput(minStock)
         if (parsedBuy == null || parsedBuy < 0) {
             showMessage(Fa.products.buyPriceInvalid)
             return
@@ -125,13 +151,12 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             showMessage(Fa.products.wholesalePriceInvalid)
             return
         }
-        if (minStock.isNotBlank() && (parsedMinStock == null || parsedMinStock < 0)) {
-            showMessage(Fa.products.minStockInvalid)
-            return
-        }
         val size = (parseIntegerInput(packSize) ?: 1).coerceAtLeast(1)
-        val initial = piecesFrom(parseIntegerInput(packsIn) ?: 0, parseIntegerInput(piecesIn) ?: 0, size)
-            .coerceAtLeast(0)
+        val initial = cartonPieces(
+            parseIntegerInput(cartonsIn) ?: 0,
+            size,
+            parseIntegerInput(piecesIn) ?: 0,
+        )
         busy = true
         scope.launch {
             // عکس مثل بقیهٔ فیلدها با همین ذخیره می‌نشیند: انتخاب‌شده را می‌نویسد و
@@ -147,12 +172,10 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                             brandId = brandId.ifEmpty { null },
                             categoryId = categoryId.ifEmpty { null },
                             barcodes = parseBarcodeList(barcodes),
-                            packLabel = packLabel.ifBlank { "کارتن" },
                             packSize = size,
                             buyPrice = parsedBuy,
                             retailPrice = parsedRetail,
                             wholesalePrice = parsedWholesale,
-                            minStock = parsedMinStock,
                             note = note.ifBlank { null },
                             initialQty = initial,
                             locationId = locationId.ifEmpty { null },
@@ -167,12 +190,10 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                             brandId = brandId.ifEmpty { null },
                             categoryId = categoryId.ifEmpty { null },
                             barcodes = parseBarcodeList(barcodes),
-                            packLabel = packLabel.ifBlank { "کارتن" },
                             packSize = size,
                             buyPrice = parsedBuy,
                             retailPrice = parsedRetail,
                             wholesalePrice = parsedWholesale,
-                            minStock = parsedMinStock,
                             note = note.ifBlank { null },
                         ),
                     )
@@ -265,7 +286,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             item { SectionTitle(Fa.products.brand, Modifier.padding(horizontal = 12.dp)) }
             item {
                 ChipRow(
-                    options = listOf("" to Fa.common.none) + brands.map { it.id to it.name },
+                    options = listOf("" to Fa.products.noBrand) + brands.map { it.id to it.name },
                     selected = brandId,
                     onSelect = { brandId = it },
                     modifier = Modifier.padding(horizontal = 12.dp),
@@ -273,36 +294,41 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             }
         }
 
-        if (categories.isNotEmpty()) {
-            item { SectionTitle(Fa.products.category, Modifier.padding(horizontal = 12.dp)) }
-            item {
+        // دسته همیشه دیده می‌شود و همان‌جا ساخته می‌شود؛ «بدون دسته» هم یک
+        // انتخاب روشن است، نه فهرست خالیِ «همه».
+        item { SectionTitle(Fa.products.category, Modifier.padding(horizontal = 12.dp)) }
+        item {
+            Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
                 ChipRow(
-                    options = listOf("" to Fa.common.none) + categories.map { it.id to it.name },
+                    options = listOf("" to Fa.products.noCategory) + categories.map { it.id to it.name },
                     selected = categoryId,
                     onSelect = { categoryId = it },
-                    modifier = Modifier.padding(horizontal = 12.dp),
                 )
+                Spacer(Modifier.height(8.dp))
+                TextField(Fa.products.newCategory, newCategory, { newCategory = it })
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { addCategory() },
+                    enabled = !categoryBusy && newCategory.isNotBlank(),
+                ) { Text(Fa.products.addCategory) }
             }
         }
 
+        // کارتن، تعداد در کارتن، عدد و محل موجودی همه در یک کادر.
         item { SectionTitle(Fa.products.sectionPack, Modifier.padding(horizontal = 12.dp)) }
         item {
             Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
-                TextField(Fa.products.packLabel, packLabel, { packLabel = it })
-                Spacer(Modifier.height(8.dp))
                 NumberField(Fa.products.packSize, packSize, { packSize = it })
-                Spacer(Modifier.height(8.dp))
-                NumberField(Fa.products.minStock, minStock, { minStock = it }, supporting = Fa.products.minStockHint)
-            }
-        }
-
-        if (existing == null) {
-            item { SectionTitle(Fa.products.initialQty, Modifier.padding(horizontal = 12.dp)) }
-            item {
-                Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    NumberField(Fa.movements.packs, packsIn, { packsIn = it })
+                if (existing == null) {
+                    Spacer(Modifier.height(8.dp))
+                    NumberField(Fa.movements.cartons, cartonsIn, { cartonsIn = it })
                     Spacer(Modifier.height(8.dp))
                     NumberField(Fa.movements.pieces, piecesIn, { piecesIn = it })
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "${Fa.movements.liveTotal}: ${formatNumber(entryPieces)} ${Fa.movements.pieces}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     if (locations.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(Fa.products.initialLocation, style = MaterialTheme.typography.labelMedium)

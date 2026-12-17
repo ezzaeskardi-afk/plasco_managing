@@ -33,11 +33,12 @@ async function seedProduct() {
 
 describe('column guessing', () => {
   it('maps Persian and Latin headers', () => {
-    const map = guessMap(['نام کالا', 'قیمت خرید', 'Barcode', 'موجودی']);
+    const map = guessMap(['نام کالا', 'قیمت خرید', 'Barcode', 'موجودی', 'تعداد در کارتن']);
     expect(map.name).toBe('نام کالا');
     expect(map.buy).toBe('قیمت خرید');
     expect(map.barcode).toBe('Barcode');
     expect(map.quantity).toBe('موجودی');
+    expect(map.packSize).toBe('تعداد در کارتن');
   });
 
   it('gives every header to one field only', () => {

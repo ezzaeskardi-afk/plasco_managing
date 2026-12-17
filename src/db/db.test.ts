@@ -422,6 +422,18 @@ describe('quick price updates', () => {
     });
   });
 
+  it('keeps stored pack label and low-stock threshold when a full-form draft omits them', async () => {
+    const product = await createProduct(draft({ packLabel: 'بسته', packSize: 12, minStock: 8 }), db);
+    await updateProduct(product.id, { name: 'ظرف تازه', packSize: 24 }, {}, db);
+
+    const after = await getProduct(product.id, db);
+    expect(after).toMatchObject({ name: 'ظرف تازه', packLabel: 'بسته', packSize: 24, minStock: 8 });
+
+    const fresh = await createProduct(draft({ name: 'کالای تازه' }), db);
+    expect(fresh.packLabel).toBe('کارتن');
+    expect(fresh.minStock).toBeUndefined();
+  });
+
   it('logs one price change per edited price, and nothing when unchanged', async () => {
     const product = await createProduct(draft(), db);
 

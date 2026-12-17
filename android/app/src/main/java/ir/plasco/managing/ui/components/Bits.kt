@@ -185,7 +185,7 @@ fun EmptyState(text: String, actionLabel: String? = null, onAction: (() -> Unit)
     }
 }
 
-/** یک ردیف کالا: نام، برند · کد، تعداد و پشته. */
+/** یک ردیف کالا: نام، برند · دسته · کد، تعداد و پشته. */
 @Composable
 fun ProductRow(
     product: Product,
@@ -193,6 +193,7 @@ fun ProductRow(
     brandName: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    categoryName: String? = null,
 ) {
     Row(
         modifier = modifier
@@ -211,7 +212,7 @@ fun ProductRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                listOfNotNull(brandName, product.code).joinToString(" · "),
+                listOfNotNull(brandName, categoryName, product.code).joinToString(" · "),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

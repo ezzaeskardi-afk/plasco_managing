@@ -146,6 +146,7 @@ fun ProductsScreen(
                         product = product,
                         total = totals[product.id] ?: 0,
                         brandName = brandNames[product.brandId],
+                        categoryName = categoryNames[product.categoryId],
                         onClick = { onOpenProduct(product.id) },
                     )
                 }

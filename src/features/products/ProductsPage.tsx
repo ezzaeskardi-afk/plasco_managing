@@ -220,6 +220,11 @@ export function ProductsPage() {
                         ? (brands ?? []).find((b) => b.id === product.brandId)?.name
                         : undefined
                     }
+                    categoryName={
+                      product.categoryId
+                        ? (categories ?? []).find((c) => c.id === product.categoryId)?.name
+                        : undefined
+                    }
                     onOpen={() => navigate(`/products/${product.id}`)}
                     onPrice={() => setPriceFor(product)}
                   />
@@ -251,27 +256,37 @@ export function ProductsPage() {
               ]}
               aria-label={fa.products.sort}
             />
-            <Select
-              value={brandId}
-              onValueChange={(value) => setParam('brand', value)}
-              allowEmpty
-              options={(brands ?? []).map((b) => ({ value: b.id, label: b.name }))}
-              placeholder={fa.products.filterBrand}
-            />
-            <Select
-              value={categoryId}
-              onValueChange={(value) => setParam('category', value)}
-              allowEmpty
-              options={(categories ?? []).map((c) => ({ value: c.id, label: c.name }))}
-              placeholder={fa.products.filterCategory}
-            />
-            <Select
-              value={locationId}
-              onValueChange={(value) => setParam('location', value)}
-              allowEmpty
-              options={(locations ?? []).map((l) => ({ value: l.id, label: l.name }))}
-              placeholder={fa.products.filterLocation}
-            />
+            {(brands ?? []).length > 0 ? (
+              <Select
+                value={brandId}
+                onValueChange={(value) => setParam('brand', value)}
+                allowEmpty
+                options={(brands ?? []).map((b) => ({ value: b.id, label: b.name }))}
+                placeholder={fa.products.filterBrand}
+              />
+            ) : null}
+            {(categories ?? []).length > 0 ? (
+              <Select
+                value={categoryId}
+                onValueChange={(value) => setParam('category', value)}
+                allowEmpty
+                options={(categories ?? []).map((c) => ({ value: c.id, label: c.name }))}
+                placeholder={fa.products.filterCategory}
+              />
+            ) : (
+              <p className="rounded-input border border-dashed border-line bg-frost/60 px-3 py-2 text-[0.85rem] leading-relaxed text-crate">
+                {fa.products.noCategoriesFilterHint}
+              </p>
+            )}
+            {(locations ?? []).length > 0 ? (
+              <Select
+                value={locationId}
+                onValueChange={(value) => setParam('location', value)}
+                allowEmpty
+                options={(locations ?? []).map((l) => ({ value: l.id, label: l.name }))}
+                placeholder={fa.products.filterLocation}
+              />
+            ) : null}
             <Select
               value={state}
               onValueChange={(value) => setParam('state', value)}
@@ -330,12 +345,14 @@ function ProductRow({
   product,
   total,
   brandName,
+  categoryName,
   onOpen,
   onPrice,
 }: {
   product: Product;
   total: number;
   brandName?: string;
+  categoryName?: string;
   onOpen: () => void;
   onPrice: () => void;
 }) {
@@ -354,6 +371,7 @@ function ProductRow({
           </p>
           <p className="flex items-center gap-2 text-[0.8rem] text-crate">
             {brandName ? <span className="truncate">{brandName}</span> : null}
+            {categoryName ? <span className="truncate">{categoryName}</span> : null}
             <span dir="ltr" className="shrink-0">
               {product.code}
             </span>

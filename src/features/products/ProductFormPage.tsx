@@ -6,14 +6,13 @@ import { useBlocker, useNavigate, useParams, type BlockerFunction } from 'react-
 import { z } from 'zod';
 import { Section } from '@/components/common/Kpi';
 import { NumberField } from '@/components/common/NumberField';
-import { QuantityInput } from '@/components/common/QuantityInput';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Label, Textarea } from '@/components/ui/input';
 import { Select } from '@/components/ui/misc';
 import {
-  DEFAULT_PACK_LABEL,
   DuplicateCodeError,
   ProductCodeExhaustedError,
+  createCategory,
   createProduct,
   deletePhoto,
   getProduct,
@@ -27,8 +26,9 @@ import {
 import { applyMovement } from '@/db/movements';
 import type { Brand, Category, Location, Product } from '@/db/types';
 import { matchProductByBarcode, normalizeBarcode, parseBarcodeList } from '@/domain/barcode';
-import { displayProductName, formatNumber } from '@/domain/format';
+import { displayProductName, formatNumber, formatQty } from '@/domain/format';
 import { parseIntegerInput } from '@/domain/numbers';
+import { piecesFrom } from '@/domain/units';
 import { fa } from '@/i18n/fa';
 import { toastError, toastSuccess } from '@/lib/toast';
 import { useSettings } from '@/app/settings-context';
@@ -49,12 +49,10 @@ const schema = z.object({
   categoryId: z.string(),
   code: z.string(),
   barcodes: z.string(),
-  packLabel: z.string(),
   packSize: z.string(),
   buyPrice: money('قیمت خرید را درست وارد کنید.'),
   retailPrice: money('قیمت خرده را درست وارد کنید.'),
   wholesalePrice: money('قیمت عمده را درست وارد کنید.'),
-  minStock: money('حداقل موجودی را درست وارد کنید.'),
   note: z.string(),
   active: z.boolean(),
 });
@@ -67,12 +65,10 @@ const EMPTY: FormValues = {
   categoryId: '',
   code: '',
   barcodes: '',
-  packLabel: DEFAULT_PACK_LABEL,
   packSize: '1',
   buyPrice: '',
   retailPrice: '',
   wholesalePrice: '',
-  minStock: '',
   note: '',
   active: true,
 };
@@ -88,12 +84,10 @@ function toDraft(values: FormValues) {
     categoryId: values.categoryId || undefined,
     code: values.code || undefined,
     barcodes: parseBarcodeList(values.barcodes),
-    packLabel: values.packLabel || DEFAULT_PACK_LABEL,
     packSize: Math.max(1, int(values.packSize) ?? 1),
     buyPrice: int(values.buyPrice) ?? 0,
     retailPrice: int(values.retailPrice) ?? 0,
     wholesalePrice: int(values.wholesalePrice),
-    minStock: int(values.minStock),
     note: values.note || undefined,
     active: values.active,
   };
@@ -108,12 +102,10 @@ function fromProduct(product: Product): FormValues {
     categoryId: product.categoryId ?? '',
     code: product.code,
     barcodes: product.barcodes.join('\n'),
-    packLabel: product.packLabel,
     packSize: String(product.packSize),
     buyPrice: formatNumber(product.buyPrice),
     retailPrice: formatNumber(product.retailPrice),
     wholesalePrice: product.wholesalePrice != null ? formatNumber(product.wholesalePrice) : '',
-    minStock: product.minStock != null ? String(product.minStock) : '',
     note: product.note ?? '',
     active: product.active,
   };
@@ -130,8 +122,11 @@ export function ProductFormPage() {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
-  const [openingPieces, setOpeningPieces] = useState(0);
+  const [openingCartons, setOpeningCartons] = useState('');
+  const [openingLoose, setOpeningLoose] = useState('');
   const [openingLocationId, setOpeningLocationId] = useState('');
+  const [newCategory, setNewCategory] = useState('');
+  const [categoryBusy, setCategoryBusy] = useState(false);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoCleared, setPhotoCleared] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -151,7 +146,11 @@ export function ProductFormPage() {
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: EMPTY });
 
   const packSize = Math.max(1, parseIntegerInput(watch('packSize')) ?? 1);
-  const packLabel = watch('packLabel') || DEFAULT_PACK_LABEL;
+  const openingPieces = piecesFrom(
+    Math.max(0, parseIntegerInput(openingCartons) ?? 0),
+    Math.max(0, parseIntegerInput(openingLoose) ?? 0),
+    packSize,
+  );
   const existingPhotoUrl = usePhotoUrl(isEdit ? id : undefined, 'thumb');
   const allowLeaveRef = useRef(false);
   const hasUnsaved = isDirty || photoFile != null || photoCleared || openingPieces > 0;
@@ -229,6 +228,23 @@ export function ProductFormPage() {
     );
   }, []);
 
+  const addInlineCategory = async () => {
+    const name = newCategory.trim();
+    if (!name || categoryBusy) return;
+    setCategoryBusy(true);
+    try {
+      const created = await createCategory({ name });
+      setCategories(await listCategories());
+      setValue('categoryId', created.id, { shouldDirty: true });
+      setNewCategory('');
+      toastSuccess(fa.products.categoryAdded);
+    } catch (error) {
+      toastError(fa.errors.title, error instanceof Error ? error.message : undefined);
+    } finally {
+      setCategoryBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!id) return;
     void getProduct(id).then((product) => {
@@ -279,13 +295,13 @@ export function ProductFormPage() {
           ...EMPTY,
           brandId: values.brandId,
           categoryId: values.categoryId,
-          packLabel: values.packLabel,
           packSize: values.packSize,
           buyPrice: values.buyPrice,
           retailPrice: values.retailPrice,
           wholesalePrice: values.wholesalePrice,
         });
-        setOpeningPieces(0);
+        setOpeningCartons('');
+        setOpeningLoose('');
         setPhotoFile(null);
         setPhotoCleared(false);
         allowLeaveRef.current = false;
@@ -335,6 +351,7 @@ export function ProductFormPage() {
                   value={field.value}
                   onValueChange={field.onChange}
                   allowEmpty
+                  emptyLabel={fa.products.noBrand}
                   placeholder={fa.products.filterBrand}
                   options={brands.map((b) => ({ value: b.id, label: b.name }))}
                 />
@@ -351,11 +368,36 @@ export function ProductFormPage() {
                   value={field.value}
                   onValueChange={field.onChange}
                   allowEmpty
+                  emptyLabel={fa.products.noCategory}
                   placeholder={fa.products.filterCategory}
                   options={categories.map((c) => ({ value: c.id, label: c.name }))}
                 />
               )}
             />
+            <div className="mt-2 flex items-center gap-2">
+              <Input
+                id="newCategoryName"
+                value={newCategory}
+                placeholder={fa.products.newCategoryPlaceholder}
+                aria-label={fa.products.newCategoryPlaceholder}
+                onChange={(event) => setNewCategory(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void addInlineCategory();
+                  }
+                }}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                className="shrink-0"
+                disabled={categoryBusy || !newCategory.trim()}
+                onClick={() => void addInlineCategory()}
+              >
+                {fa.products.addCategory}
+              </Button>
+            </div>
           </Field>
         </div>
       </Section>
@@ -399,47 +441,51 @@ export function ProductFormPage() {
       </Section>
 
       <Section title={fa.products.sectionPack}>
-        <div className="grid gap-4 sm:grid-cols-3">
-          <NumberField
-            id="packSize"
-            label={fa.products.packSize}
-            value={watch('packSize')}
-            onChange={(value) => setValue('packSize', value)}
-            hint={fa.products.packPiecesHint}
-          />
-          <Field label={fa.products.packLabel} htmlFor="packLabel">
-            <Input id="packLabel" {...register('packLabel')} />
-          </Field>
-          <NumberField
-            id="minStock"
-            label={fa.products.minStock}
-            value={watch('minStock')}
-            onChange={(value) => setValue('minStock', value)}
-            error={errors.minStock?.message}
-            hint={fa.common.optional}
-          />
-        </div>
-        {!isEdit ? (
-          <div className="rounded-card border border-line bg-paper p-4">
-            <Label>{fa.products.openingQty}</Label>
-            <QuantityInput
-              value={openingPieces}
-              onChange={setOpeningPieces}
-              packSize={packSize}
-              packLabel={packLabel}
+        <div className="rounded-card border border-line bg-paper p-4">
+          <div className={isEdit ? 'grid gap-4' : 'grid gap-4 sm:grid-cols-3'}>
+            <NumberField
+              id="packSize"
+              label={fa.products.packSize}
+              value={watch('packSize')}
+              onChange={(value) => setValue('packSize', value)}
             />
-            <div className="mt-3">
-              <Label htmlFor="openingLocation">{fa.products.openingLocation}</Label>
-              <Select
-                id="openingLocation"
-                value={openingLocationId}
-                onValueChange={setOpeningLocationId}
-                options={locations.map((l) => ({ value: l.id, label: l.name }))}
-                placeholder={fa.stock.location}
-              />
-            </div>
+            {!isEdit ? (
+              <>
+                <NumberField
+                  id="openingCartons"
+                  label={fa.stock.cartons}
+                  value={openingCartons}
+                  onChange={setOpeningCartons}
+                />
+                <NumberField
+                  id="openingLoose"
+                  label={fa.stock.pieces}
+                  value={openingLoose}
+                  onChange={setOpeningLoose}
+                />
+              </>
+            ) : null}
           </div>
-        ) : null}
+          {!isEdit ? (
+            <>
+              <p className="mb-3 text-crate">
+                {fa.stock.liveTotal}:{' '}
+                <span className="tnum font-extrabold text-ink">{formatQty(openingPieces)}</span>{' '}
+                <span className="text-[0.9rem]">{fa.common.pieces}</span>
+              </p>
+              <div>
+                <Label htmlFor="openingLocation">{fa.products.openingLocation}</Label>
+                <Select
+                  id="openingLocation"
+                  value={openingLocationId}
+                  onValueChange={setOpeningLocationId}
+                  options={locations.map((l) => ({ value: l.id, label: l.name }))}
+                  placeholder={fa.stock.location}
+                />
+              </div>
+            </>
+          ) : null}
+        </div>
       </Section>
 
       <Section title={fa.products.sectionMedia}>

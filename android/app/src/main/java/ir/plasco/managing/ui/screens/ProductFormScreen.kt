@@ -1,17 +1,20 @@
 package ir.plasco.managing.ui.screens
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -94,6 +98,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     var photoCleared by rememberSaveable(key) { mutableStateOf(false) }
     var cartonsIn by rememberSaveable(key) { mutableStateOf("") }
     var piecesIn by rememberSaveable(key) { mutableStateOf("") }
+    var shopHasCartons by rememberSaveable(key) { mutableStateOf(false) }
     var locationId by rememberSaveable(key) { mutableStateOf(locations.firstOrNull()?.id.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -137,11 +142,12 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         else -> Fa.products.openingStock
     }
     val entrySize = (parseIntegerInput(packSize) ?: 1).coerceAtLeast(1)
-    // شمارش اول کار تابع مکان است: مغازه «کارتن × تعداد در کارتن + قفسه»، انبار
-    // فقط «کارتن × تعداد در کارتن» و بقیهٔ مکان‌ها فقط «عدد».
+    // شمارش اول کار تابع مکان است: مغازه «عدد قفسه» و فقط اگر کلید «کارتن هم در
+    // مغازه داریم» روشن باشد «کارتن × تعداد در کارتن» هم اضافه می‌شود؛ انبار فقط
+    // «کارتن × تعداد در کارتن» و بقیهٔ مکان‌ها فقط «عدد».
     val entryPieces = openingPiecesFor(
         openingPlace,
-        parseIntegerInput(cartonsIn) ?: 0,
+        if (openingIsShop && !shopHasCartons) 0 else parseIntegerInput(cartonsIn) ?: 0,
         parseIntegerInput(piecesIn) ?: 0,
         entrySize,
     )
@@ -169,7 +175,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         val size = (parseIntegerInput(packSize) ?: 1).coerceAtLeast(1)
         val initial = openingPiecesFor(
             openingPlace,
-            parseIntegerInput(cartonsIn) ?: 0,
+            if (openingIsShop && !shopHasCartons) 0 else parseIntegerInput(cartonsIn) ?: 0,
             parseIntegerInput(piecesIn) ?: 0,
             size,
         )
@@ -330,9 +336,11 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             }
         }
 
-        // پنل «موجودی»: اول «محل موجودی»، زیرش «تعداد در کارتن» و بعد فیلدهای
-        // تعداد همان مکان — مغازه «تعداد کارتن» + «تعداد موجودی در قفسه مغازه»،
-        // انبار «تعداد موجودی کارتن در انبار» و بقیه «تعداد موجودی در {نام مکان}».
+        // پنل «موجودی»: اول «محل موجودی»، زیرش فیلدهای همان مکان — مغازه فقط
+        // «تعداد موجودی در قفسه مغازه» و اگر کلید «کارتن هم در مغازه داریم» روشن
+        // شود «تعداد در کارتن» و «تعداد کارتن» هم می‌آید؛ انبار «تعداد در کارتن»
+        // و «تعداد موجودی کارتن در انبار»؛ بقیه «تعداد در کارتن» و «تعداد موجودی
+        // در {نام مکان}».
         item { SectionTitle(Fa.products.sectionPack, Modifier.padding(horizontal = 12.dp)) }
         item {
             Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
@@ -346,24 +354,43 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                         )
                         Spacer(Modifier.height(8.dp))
                     }
-                }
-                NumberField(Fa.products.packSize, packSize, { packSize = it })
-                if (existing == null) {
                     if (openingIsShop) {
-                        Spacer(Modifier.height(8.dp))
-                        NumberField(Fa.movements.cartons, cartonsIn, { cartonsIn = it })
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    if (openingIsWarehouse) {
-                        NumberField(Fa.products.openingWarehouse, cartonsIn, { cartonsIn = it })
-                    } else {
                         NumberField(openingLabel, piecesIn, { piecesIn = it })
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(Fa.products.shopHasCartons, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    Fa.products.shopHasCartonsHint,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(checked = shopHasCartons, onCheckedChange = { shopHasCartons = it })
+                        }
+                        if (shopHasCartons) {
+                            Spacer(Modifier.height(8.dp))
+                            NumberField(Fa.products.packSize, packSize, { packSize = it })
+                            Spacer(Modifier.height(8.dp))
+                            NumberField(Fa.movements.cartons, cartonsIn, { cartonsIn = it })
+                        }
+                    } else {
+                        NumberField(Fa.products.packSize, packSize, { packSize = it })
+                        Spacer(Modifier.height(8.dp))
+                        if (openingIsWarehouse) {
+                            NumberField(Fa.products.openingWarehouse, cartonsIn, { cartonsIn = it })
+                        } else {
+                            NumberField(openingLabel, piecesIn, { piecesIn = it })
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "${Fa.movements.liveTotal}: ${formatNumber(entryPieces)} ${Fa.movements.pieces}",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                } else {
+                    NumberField(Fa.products.packSize, packSize, { packSize = it })
                 }
             }
         }

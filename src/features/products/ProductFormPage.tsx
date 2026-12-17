@@ -8,7 +8,7 @@ import { Section } from '@/components/common/Kpi';
 import { NumberField } from '@/components/common/NumberField';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Label, Textarea } from '@/components/ui/input';
-import { Select } from '@/components/ui/misc';
+import { Select, Switch } from '@/components/ui/misc';
 import {
   DuplicateCodeError,
   ProductCodeExhaustedError,
@@ -124,6 +124,7 @@ export function ProductFormPage() {
   const [locations, setLocations] = useState<Location[]>([]);
   const [openingCartons, setOpeningCartons] = useState('');
   const [openingLoose, setOpeningLoose] = useState('');
+  const [shopHasCartons, setShopHasCartons] = useState(false);
   const [openingLocationId, setOpeningLocationId] = useState('');
   const [newCategory, setNewCategory] = useState('');
   const [categoryBusy, setCategoryBusy] = useState(false);
@@ -146,8 +147,9 @@ export function ProductFormPage() {
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: EMPTY });
 
   const packSize = Math.max(1, parseIntegerInput(watch('packSize')) ?? 1);
-  // The opening fields follow the chosen shelf: the shop asks for cartons +
-  // shelf pieces, the warehouse for cartons only, other places for pieces.
+  // The opening fields follow the chosen shelf: the shop asks for shelf pieces
+  // and only shows cartons/per-carton when the shop-cartons switch is on; the
+  // warehouse counts cartons, other places count pieces.
   const selectedLocation =
     locations.find((location) => location.id === openingLocationId) ?? locations[0];
   const openingPlace = selectedLocation ? openingPlaceOf(selectedLocation) : 'other';
@@ -155,7 +157,7 @@ export function ProductFormPage() {
   const openingIsShop = openingPlace === 'shop';
   const openingPieces = openingPiecesFor(
     openingPlace,
-    Math.max(0, parseIntegerInput(openingCartons) ?? 0),
+    openingIsShop && !shopHasCartons ? 0 : Math.max(0, parseIntegerInput(openingCartons) ?? 0),
     Math.max(0, parseIntegerInput(openingLoose) ?? 0),
     packSize,
   );
@@ -317,6 +319,7 @@ export function ProductFormPage() {
         });
         setOpeningCartons('');
         setOpeningLoose('');
+        setShopHasCartons(false);
         setPhotoFile(null);
         setPhotoCleared(false);
         allowLeaveRef.current = false;
@@ -469,23 +472,62 @@ export function ProductFormPage() {
               />
             </div>
           ) : null}
-          <NumberField
-            id="packSize"
-            label={fa.products.packSize}
-            value={watch('packSize')}
-            onChange={(value) => setValue('packSize', value)}
-          />
-          {!isEdit ? (
+          {isEdit ? (
+            <NumberField
+              id="packSize"
+              label={fa.products.packSize}
+              value={watch('packSize')}
+              onChange={(value) => setValue('packSize', value)}
+            />
+          ) : openingIsShop ? (
             <>
-              {openingIsShop ? (
-                <NumberField
-                  id="openingCartons"
-                  className="mt-4"
-                  label={fa.stock.cartons}
-                  value={openingCartons}
-                  onChange={setOpeningCartons}
+              <NumberField
+                id="openingQty"
+                label={openingFieldLabel}
+                value={openingLoose}
+                onChange={setOpeningLoose}
+              />
+              <div className="mt-4 flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <Label htmlFor="shopHasCartons">{fa.products.shopHasCartons}</Label>
+                  <p className="mb-0 mt-1 text-[0.85rem] text-crate">
+                    {fa.products.shopHasCartonsHint}
+                  </p>
+                </div>
+                <Switch
+                  id="shopHasCartons"
+                  checked={shopHasCartons}
+                  onCheckedChange={setShopHasCartons}
+                  label={fa.products.shopHasCartons}
                 />
+              </div>
+              {shopHasCartons ? (
+                <>
+                  <NumberField
+                    id="packSize"
+                    className="mt-4"
+                    label={fa.products.packSize}
+                    value={watch('packSize')}
+                    onChange={(value) => setValue('packSize', value)}
+                  />
+                  <NumberField
+                    id="openingCartons"
+                    className="mt-4"
+                    label={fa.stock.cartons}
+                    value={openingCartons}
+                    onChange={setOpeningCartons}
+                  />
+                </>
               ) : null}
+            </>
+          ) : (
+            <>
+              <NumberField
+                id="packSize"
+                label={fa.products.packSize}
+                value={watch('packSize')}
+                onChange={(value) => setValue('packSize', value)}
+              />
               <NumberField
                 id="openingQty"
                 className="mt-4"
@@ -493,12 +535,14 @@ export function ProductFormPage() {
                 value={openingIsWarehouse ? openingCartons : openingLoose}
                 onChange={openingIsWarehouse ? setOpeningCartons : setOpeningLoose}
               />
-              <p className="mb-0 mt-3 text-crate">
-                {fa.stock.liveTotal}:{' '}
-                <span className="tnum font-extrabold text-ink">{formatQty(openingPieces)}</span>{' '}
-                <span className="text-[0.9rem]">{fa.common.pieces}</span>
-              </p>
             </>
+          )}
+          {!isEdit ? (
+            <p className="mb-0 mt-3 text-crate">
+              {fa.stock.liveTotal}:{' '}
+              <span className="tnum font-extrabold text-ink">{formatQty(openingPieces)}</span>{' '}
+              <span className="text-[0.9rem]">{fa.common.pieces}</span>
+            </p>
           ) : null}
         </div>
       </Section>

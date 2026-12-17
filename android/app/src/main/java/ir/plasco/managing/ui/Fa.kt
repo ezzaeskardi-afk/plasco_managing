@@ -82,6 +82,8 @@ object Fa {
         const val openingShelf = "تعداد موجودی در قفسه مغازه"
         const val openingWarehouse = "تعداد موجودی کارتن در انبار"
         const val openingAtLocation = "تعداد موجودی در {location}"
+        const val shopHasCartons = "کارتن هم در مغازه داریم"
+        const val shopHasCartonsHint = "اگر روشنش کنی، «تعداد در کارتن» و «تعداد کارتن» هم می‌آید."
         const val saved = "کالا ذخیره شد."
         const val updated = "کالا ذخیره شد."
         const val deleted = "کالا حذف شد."

@@ -8,9 +8,16 @@ import { wipeAll } from '@/db/seed';
 import { fa } from '@/i18n/fa';
 import { ProductFormPage } from './ProductFormPage';
 
-// jsdom has no scrollIntoView; Radix Select calls it when focusing an option.
+// jsdom has no scrollIntoView or ResizeObserver; Radix Select/Switch need both.
 if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {};
+}
+if (!globalThis.ResizeObserver) {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
 }
 
 function renderNewProduct() {
@@ -33,22 +40,18 @@ beforeEach(async () => {
 afterEach(cleanup);
 
 describe('ProductFormPage', () => {
-  it('labels the opening count by the chosen shelf and converts warehouse cartons', async () => {
+  it('offers shop cartons behind a switch and labels the opening count by the chosen shelf', async () => {
     renderNewProduct();
-    // Default shelf is the shop: location first, then per-carton, cartons and shelf pieces.
+    // Default shelf is the shop: location first, then shelf pieces; cartons are opt-in.
     const shopField = await screen.findByLabelText(fa.products.openingShelf);
-    const cartonField = screen.getByLabelText(fa.stock.cartons);
-    const packField = screen.getByLabelText(fa.products.packSize);
     const location = screen.getByLabelText(fa.products.openingLocation);
+    const shopSwitch = screen.getByRole('switch', { name: fa.products.shopHasCartons });
+    expect(shopSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByLabelText(fa.products.packSize)).toBeNull();
+    expect(screen.queryByLabelText(fa.stock.cartons)).toBeNull();
     expect(screen.queryByLabelText(fa.stock.pieces)).toBeNull();
     expect(
-      location.compareDocumentPosition(packField) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      packField.compareDocumentPosition(cartonField) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      cartonField.compareDocumentPosition(shopField) & Node.DOCUMENT_POSITION_FOLLOWING,
+      location.compareDocumentPosition(shopField) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
     // The old packaging unit and minimum-stock fields are gone from the form.
@@ -56,18 +59,39 @@ describe('ProductFormPage', () => {
     expect(screen.queryByLabelText('کمترین موجودی')).toBeNull();
     expect(screen.queryByText('همهٔ موجودی‌ها با «عدد» ذخیره می‌شود.')).toBeNull();
 
-    // Shop total = cartons × per-carton + shelf pieces.
+    fireEvent.change(shopField, { target: { value: '3' } });
+    expect(screen.getByText('۳')).toBeTruthy();
+
+    // Turning the switch on reveals per-carton and cartons after the shelf field.
+    fireEvent.click(shopSwitch);
+    const packField = await screen.findByLabelText(fa.products.packSize);
+    const cartonField = screen.getByLabelText(fa.stock.cartons);
+    expect(
+      shopField.compareDocumentPosition(packField) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      packField.compareDocumentPosition(cartonField) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     fireEvent.change(packField, { target: { value: '12' } });
     fireEvent.change(cartonField, { target: { value: '2' } });
-    fireEvent.change(shopField, { target: { value: '3' } });
     expect(screen.getByText('۲۷')).toBeTruthy();
 
-    // Switching to the warehouse hides the carton field, reuses that count and drops shelf pieces.
+    // Turning it off hides both fields and drops cartons from the total.
+    fireEvent.click(shopSwitch);
+    expect(screen.queryByLabelText(fa.products.packSize)).toBeNull();
+    expect(screen.queryByLabelText(fa.stock.cartons)).toBeNull();
+    expect(screen.getByText('۳')).toBeTruthy();
+    fireEvent.click(shopSwitch);
+    expect(screen.getByText('۲۷')).toBeTruthy();
+
+    // Warehouse keeps per-carton, hides the shop switch and counts cartons only.
     fireEvent.keyDown(location, { key: 'ArrowDown' });
     const warehouse = await screen.findByRole('option', { name: 'انبار' });
     fireEvent.keyDown(warehouse, { key: 'Enter' });
     const warehouseField = await screen.findByLabelText(fa.products.openingWarehouse);
+    expect(screen.queryByRole('switch', { name: fa.products.shopHasCartons })).toBeNull();
     expect(screen.queryByLabelText(fa.stock.cartons)).toBeNull();
+    expect((screen.getByLabelText(fa.products.packSize) as HTMLInputElement).value).toBe('12');
     expect((warehouseField as HTMLInputElement).value).toBe('2');
     expect(screen.getByText('۲۴')).toBeTruthy();
 
@@ -76,7 +100,6 @@ describe('ProductFormPage', () => {
     const basement = await screen.findByRole('option', { name: 'زیرزمین' });
     fireEvent.keyDown(basement, { key: 'Enter' });
     const basementField = await screen.findByLabelText('تعداد موجودی در زیرزمین');
-    expect(screen.queryByLabelText(fa.stock.cartons)).toBeNull();
     expect((basementField as HTMLInputElement).value).toBe('3');
     expect(screen.getByText('۳')).toBeTruthy();
   });

@@ -132,6 +132,8 @@ export const fa = {
     openingShelf: 'تعداد موجودی در قفسه مغازه',
     openingWarehouse: 'تعداد موجودی کارتن در انبار',
     openingAtLocation: 'تعداد موجودی در {location}',
+    shopHasCartons: 'کارتن هم در مغازه داریم',
+    shopHasCartonsHint: 'اگر روشنش کنی، «تعداد در کارتن» و «تعداد کارتن» هم می‌آید.',
     active: 'فعال',
     filterBrand: 'برند',
     filterCategory: 'دسته',

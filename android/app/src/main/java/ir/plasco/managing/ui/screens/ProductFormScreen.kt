@@ -28,8 +28,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.plasco.managing.data.InsufficientStockException
 import ir.plasco.managing.data.LocationHasStockException
 import ir.plasco.managing.data.NewProduct
+import ir.plasco.managing.domain.OpeningPlace
 import ir.plasco.managing.domain.cartonPieces
 import ir.plasco.managing.domain.findProductByBarcode
+import ir.plasco.managing.domain.openingPlaceOf
 import ir.plasco.managing.domain.displayProductName
 import ir.plasco.managing.domain.formatNumber
 import ir.plasco.managing.domain.normalizeBarcode
@@ -124,12 +126,23 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         }
     }
 
+    val selectedLocation = locations.firstOrNull { it.id == locationId } ?: locations.firstOrNull()
+    val openingPlace = selectedLocation?.let { openingPlaceOf(it.id, it.name) } ?: OpeningPlace.Other
+    val openingIsWarehouse = openingPlace == OpeningPlace.Warehouse
+    val openingLabel = when {
+        openingIsWarehouse -> Fa.products.openingWarehouse
+        openingPlace == OpeningPlace.Shop -> Fa.products.openingShelf
+        selectedLocation != null -> Fa.products.openingAtLocation.replace("{location}", selectedLocation.name)
+        else -> Fa.products.openingStock
+    }
     val entrySize = (parseIntegerInput(packSize) ?: 1).coerceAtLeast(1)
-    val entryPieces = cartonPieces(
-        parseIntegerInput(cartonsIn) ?: 0,
-        entrySize,
-        parseIntegerInput(piecesIn) ?: 0,
-    )
+    // شمارش اول کار تابع مکان است: قفسهٔ مغازه و بقیهٔ مکان‌ها «عدد»، انبار «کارتن»
+    // که در تعداد در کارتن ضرب می‌شود.
+    val entryPieces = if (openingIsWarehouse) {
+        cartonPieces(parseIntegerInput(cartonsIn) ?: 0, entrySize, 0)
+    } else {
+        (parseIntegerInput(piecesIn) ?: 0).coerceAtLeast(0)
+    }
 
     fun save() {
         // هیچ فیلدی اجباری نیست (AGENTS.md بخش ۲۵): نام خالی هم ذخیره می‌شود و
@@ -152,11 +165,11 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             return
         }
         val size = (parseIntegerInput(packSize) ?: 1).coerceAtLeast(1)
-        val initial = cartonPieces(
-            parseIntegerInput(cartonsIn) ?: 0,
-            size,
-            parseIntegerInput(piecesIn) ?: 0,
-        )
+        val initial = if (openingIsWarehouse) {
+            cartonPieces(parseIntegerInput(cartonsIn) ?: 0, size, 0)
+        } else {
+            (parseIntegerInput(piecesIn) ?: 0).coerceAtLeast(0)
+        }
         busy = true
         scope.launch {
             // عکس مثل بقیهٔ فیلدها با همین ذخیره می‌نشیند: انتخاب‌شده را می‌نویسد و
@@ -178,7 +191,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                             wholesalePrice = parsedWholesale,
                             note = note.ifBlank { null },
                             initialQty = initial,
-                            locationId = locationId.ifEmpty { null },
+                            locationId = selectedLocation?.id,
                         ),
                     )
                     savedId = created.id
@@ -314,30 +327,34 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             }
         }
 
-        // کارتن، تعداد در کارتن، عدد و محل موجودی همه در یک کادر.
+        // پنل «موجودی»: «تعداد در کارتن» و «محل موجودی» و یک فیلد تعداد که با
+        // مکان عوض می‌شود — مغازه «تعداد موجودی در قفسه مغازه» (عدد)، انبار
+        // «تعداد موجودی کارتن در انبار» (کارتن × تعداد در کارتن)، بقیه با نام خودشان.
         item { SectionTitle(Fa.products.sectionPack, Modifier.padding(horizontal = 12.dp)) }
         item {
             Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
                 NumberField(Fa.products.packSize, packSize, { packSize = it })
                 if (existing == null) {
-                    Spacer(Modifier.height(8.dp))
-                    NumberField(Fa.movements.cartons, cartonsIn, { cartonsIn = it })
-                    Spacer(Modifier.height(8.dp))
-                    NumberField(Fa.movements.pieces, piecesIn, { piecesIn = it })
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "${Fa.movements.liveTotal}: ${formatNumber(entryPieces)} ${Fa.movements.pieces}",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
                     if (locations.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(Fa.products.initialLocation, style = MaterialTheme.typography.labelMedium)
                         ChipRow(
                             options = locations.map { it.id to it.name },
-                            selected = locationId,
+                            selected = selectedLocation?.id.orEmpty(),
                             onSelect = { locationId = it },
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    if (openingIsWarehouse) {
+                        NumberField(Fa.products.openingWarehouse, cartonsIn, { cartonsIn = it })
+                    } else {
+                        NumberField(openingLabel, piecesIn, { piecesIn = it })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "${Fa.movements.liveTotal}: ${formatNumber(entryPieces)} ${Fa.movements.pieces}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
             }
         }

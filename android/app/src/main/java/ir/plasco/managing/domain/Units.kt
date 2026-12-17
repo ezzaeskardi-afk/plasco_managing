@@ -22,6 +22,19 @@ fun cartonPieces(cartons: Int, perCarton: Int, pieces: Int): Int {
     return (c.toLong() * s + p).coerceAtMost(MAX_QTY.toLong()).toInt()
 }
 
+/** اینکه فیلد موجودی اولیه برای مکان انتخاب‌شده چه چیزی می‌پرسد. */
+enum class OpeningPlace { Shop, Warehouse, Other }
+
+/**
+ * مغازه و انبار با شناسه یا نام شناخته می‌شوند تا دادهٔ بازیابی‌شده هم درست
+ * رفتار کند؛ بقیهٔ مکان‌ها عمومی‌اند و بر حسب عدد شمرده می‌شوند.
+ */
+fun openingPlaceOf(id: String, name: String): OpeningPlace = when {
+    id == "loc-shop" || normalizeFa(name) == "مغازه" -> OpeningPlace.Shop
+    id == "loc-warehouse" || normalizeFa(name) == "انبار" -> OpeningPlace.Warehouse
+    else -> OpeningPlace.Other
+}
+
 /** یک تعداد کل را به بسته + عدد می‌شکند. packSize = ۱ فقط عدد می‌دهد. */
 fun splitPieces(total: Int, packSize: Int): PacksAndPieces {
     val size = if (packSize >= 1) packSize else 1

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { normalizeFa, normalizeTokens, toLatinDigits, toPersianDigits } from './normalizeFa';
 import { parseIntegerInput, parseNumberInput } from './numbers';
 import { compactParts, displayProductName, formatCompact, formatMoney, formatNumber } from './format';
-import { describePieces, cartonPieces, piecesFrom, splitPieces } from './units';
+import { describePieces, cartonPieces, openingPlaceOf, piecesFrom, splitPieces } from './units';
 import { stackLevel, stockAlerts, stockState, valuate } from './valuation';
 import { buildSearchIndex, searchIndex } from './search';
 import { formatProductCode, parseProductCode } from './codes';
@@ -164,6 +164,20 @@ describe('cartonPieces', () => {
   it('rounds and clamps junk to safe values', () => {
     expect(cartonPieces(NaN, 24, -3)).toBe(0);
     expect(cartonPieces(1.4, 10, 2.5)).toBe(13);
+  });
+});
+
+describe('openingPlaceOf', () => {
+  it('treats the shop and warehouse specially by id or name', () => {
+    expect(openingPlaceOf({ id: 'loc-shop', name: 'مغازه' })).toBe('shop');
+    expect(openingPlaceOf({ id: 'x1', name: ' مغازه ' })).toBe('shop');
+    expect(openingPlaceOf({ id: 'loc-warehouse', name: 'انبار' })).toBe('warehouse');
+    expect(openingPlaceOf({ id: 'x2', name: 'انبار' })).toBe('warehouse');
+  });
+
+  it('leaves basement and custom places generic', () => {
+    expect(openingPlaceOf({ id: 'loc-basement', name: 'زیرزمین' })).toBe('other');
+    expect(openingPlaceOf({ id: 'x3', name: 'ویترین' })).toBe('other');
   });
 });
 

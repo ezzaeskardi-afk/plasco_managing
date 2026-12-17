@@ -8,6 +8,11 @@ import { wipeAll } from '@/db/seed';
 import { fa } from '@/i18n/fa';
 import { ProductFormPage } from './ProductFormPage';
 
+// jsdom has no scrollIntoView; Radix Select calls it when focusing an option.
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {};
+}
+
 function renderNewProduct() {
   const router = createMemoryRouter([{ path: '/products/new', element: <ProductFormPage /> }], {
     initialEntries: ['/products/new'],
@@ -28,12 +33,14 @@ beforeEach(async () => {
 afterEach(cleanup);
 
 describe('ProductFormPage', () => {
-  it('puts per-carton, cartons, loose pieces and the live total in one stock panel', async () => {
+  it('labels the opening count by the chosen shelf and converts warehouse cartons', async () => {
     renderNewProduct();
-    expect(await screen.findByLabelText(fa.products.packSize)).toBeTruthy();
-    expect(screen.getByLabelText(fa.stock.cartons)).toBeTruthy();
-    expect(screen.getByLabelText(fa.stock.pieces)).toBeTruthy();
+    // Default shelf is the shop: pieces on the shop shelf, no bare «عدد» field.
+    const shopField = await screen.findByLabelText(fa.products.openingShelf);
+    expect(screen.getByLabelText(fa.products.packSize)).toBeTruthy();
     expect(screen.getByLabelText(fa.products.openingLocation)).toBeTruthy();
+    expect(screen.queryByLabelText(fa.stock.pieces)).toBeNull();
+    expect(screen.queryByLabelText(fa.stock.cartons)).toBeNull();
 
     // The old packaging unit and minimum-stock fields are gone from the form.
     expect(screen.queryByLabelText('واحد بسته')).toBeNull();
@@ -41,9 +48,26 @@ describe('ProductFormPage', () => {
     expect(screen.queryByText('همهٔ موجودی‌ها با «عدد» ذخیره می‌شود.')).toBeNull();
 
     fireEvent.change(screen.getByLabelText(fa.products.packSize), { target: { value: '12' } });
-    fireEvent.change(screen.getByLabelText(fa.stock.cartons), { target: { value: '2' } });
-    fireEvent.change(screen.getByLabelText(fa.stock.pieces), { target: { value: '3' } });
-    expect(screen.getByText('۲۷')).toBeTruthy();
+    fireEvent.change(shopField, { target: { value: '3' } });
+    expect(screen.getByText('۳')).toBeTruthy();
+
+    // Switching to the warehouse asks for cartons and multiplies by per-carton.
+    const location = screen.getByLabelText(fa.products.openingLocation);
+    fireEvent.keyDown(location, { key: 'ArrowDown' });
+    const warehouse = await screen.findByRole('option', { name: 'انبار' });
+    fireEvent.keyDown(warehouse, { key: 'Enter' });
+    const warehouseField = await screen.findByLabelText(fa.products.openingWarehouse);
+    fireEvent.change(warehouseField, { target: { value: '2' } });
+    expect(screen.getByText('۲۴')).toBeTruthy();
+
+    // Any other shelf uses its own name and counts pieces.
+    fireEvent.keyDown(location, { key: 'ArrowDown' });
+    const basement = await screen.findByRole('option', { name: 'زیرزمین' });
+    fireEvent.keyDown(basement, { key: 'Enter' });
+    const basementField = await screen.findByLabelText('تعداد موجودی در زیرزمین');
+    // Other shelves share the pieces count and are not multiplied by cartons.
+    expect((basementField as HTMLInputElement).value).toBe('3');
+    expect(screen.getByText('۳')).toBeTruthy();
   });
 
   it('creates a category inline and selects it when the shop has none yet', async () => {

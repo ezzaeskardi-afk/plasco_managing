@@ -28,7 +28,7 @@ import type { Brand, Category, Location, Product } from '@/db/types';
 import { matchProductByBarcode, normalizeBarcode, parseBarcodeList } from '@/domain/barcode';
 import { displayProductName, formatNumber, formatQty } from '@/domain/format';
 import { parseIntegerInput } from '@/domain/numbers';
-import { piecesFrom } from '@/domain/units';
+import { openingPlaceOf, piecesFrom } from '@/domain/units';
 import { fa } from '@/i18n/fa';
 import { toastError, toastSuccess } from '@/lib/toast';
 import { useSettings } from '@/app/settings-context';
@@ -146,11 +146,22 @@ export function ProductFormPage() {
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: EMPTY });
 
   const packSize = Math.max(1, parseIntegerInput(watch('packSize')) ?? 1);
-  const openingPieces = piecesFrom(
-    Math.max(0, parseIntegerInput(openingCartons) ?? 0),
-    Math.max(0, parseIntegerInput(openingLoose) ?? 0),
-    packSize,
-  );
+  // The opening count follows the chosen shelf: the shop shelf is counted in
+  // pieces, the warehouse in cartons (× per-carton), other places in pieces.
+  const selectedLocation =
+    locations.find((location) => location.id === openingLocationId) ?? locations[0];
+  const openingPlace = selectedLocation ? openingPlaceOf(selectedLocation) : 'other';
+  const openingIsWarehouse = openingPlace === 'warehouse';
+  const openingPieces = openingIsWarehouse
+    ? piecesFrom(Math.max(0, parseIntegerInput(openingCartons) ?? 0), 0, packSize)
+    : Math.max(0, parseIntegerInput(openingLoose) ?? 0);
+  const openingFieldLabel = openingIsWarehouse
+    ? fa.products.openingWarehouse
+    : openingPlace === 'shop'
+      ? fa.products.openingShelf
+      : selectedLocation
+        ? fa.products.openingAtLocation.replace('{location}', selectedLocation.name)
+        : fa.products.openingStock;
   const existingPhotoUrl = usePhotoUrl(isEdit ? id : undefined, 'thumb');
   const allowLeaveRef = useRef(false);
   const hasUnsaved = isDirty || photoFile != null || photoCleared || openingPieces > 0;
@@ -271,10 +282,10 @@ export function ProductFormPage() {
       } else {
         const created = await createProduct(draft);
         productId = created.id;
-        if (openingPieces > 0 && openingLocationId) {
+        if (openingPieces > 0 && selectedLocation) {
           await applyMovement({
             productId: created.id,
-            locationId: openingLocationId,
+            locationId: selectedLocation.id,
             type: 'initial',
             qty: openingPieces,
             unitCost: draft.buyPrice,
@@ -442,47 +453,36 @@ export function ProductFormPage() {
 
       <Section title={fa.products.sectionPack}>
         <div className="rounded-card border border-line bg-paper p-4">
-          <div className={isEdit ? 'grid gap-4' : 'grid gap-4 sm:grid-cols-3'}>
-            <NumberField
-              id="packSize"
-              label={fa.products.packSize}
-              value={watch('packSize')}
-              onChange={(value) => setValue('packSize', value)}
-            />
-            {!isEdit ? (
-              <>
-                <NumberField
-                  id="openingCartons"
-                  label={fa.stock.cartons}
-                  value={openingCartons}
-                  onChange={setOpeningCartons}
-                />
-                <NumberField
-                  id="openingLoose"
-                  label={fa.stock.pieces}
-                  value={openingLoose}
-                  onChange={setOpeningLoose}
-                />
-              </>
-            ) : null}
-          </div>
+          <NumberField
+            id="packSize"
+            label={fa.products.packSize}
+            value={watch('packSize')}
+            onChange={(value) => setValue('packSize', value)}
+          />
           {!isEdit ? (
             <>
-              <p className="mb-3 text-crate">
-                {fa.stock.liveTotal}:{' '}
-                <span className="tnum font-extrabold text-ink">{formatQty(openingPieces)}</span>{' '}
-                <span className="text-[0.9rem]">{fa.common.pieces}</span>
-              </p>
               <div>
                 <Label htmlFor="openingLocation">{fa.products.openingLocation}</Label>
                 <Select
                   id="openingLocation"
-                  value={openingLocationId}
+                  value={selectedLocation?.id ?? ''}
                   onValueChange={setOpeningLocationId}
                   options={locations.map((l) => ({ value: l.id, label: l.name }))}
                   placeholder={fa.stock.location}
                 />
               </div>
+              <NumberField
+                id="openingQty"
+                className="mt-4"
+                label={openingFieldLabel}
+                value={openingIsWarehouse ? openingCartons : openingLoose}
+                onChange={openingIsWarehouse ? setOpeningCartons : setOpeningLoose}
+              />
+              <p className="mb-0 text-crate">
+                {fa.stock.liveTotal}:{' '}
+                <span className="tnum font-extrabold text-ink">{formatQty(openingPieces)}</span>{' '}
+                <span className="text-[0.9rem]">{fa.common.pieces}</span>
+              </p>
             </>
           ) : null}
         </div>

@@ -1,4 +1,5 @@
 /** Pack helpers - AGENTS.md section 6: storage is always pieces. */
+import { normalizeFa } from './normalizeFa';
 
 export interface PacksAndPieces {
   packs: number;
@@ -32,6 +33,18 @@ export function cartonPieces(cartons: number, perCarton: number, pieces: number)
   const s = Number.isFinite(perCarton) ? Math.max(0, Math.round(perCarton)) : 0;
   const p = Number.isFinite(pieces) ? Math.max(0, Math.round(pieces)) : 0;
   return c * s + p;
+}
+
+/**
+ * What the opening-stock field counts for the chosen shelf: the shop shelf is
+ * counted in pieces, the warehouse in cartons, any other place in pieces.
+ */
+export type OpeningPlace = 'shop' | 'warehouse' | 'other';
+
+export function openingPlaceOf(location: { id: string; name: string }): OpeningPlace {
+  if (location.id === 'loc-shop' || normalizeFa(location.name) === 'مغازه') return 'shop';
+  if (location.id === 'loc-warehouse' || normalizeFa(location.name) === 'انبار') return 'warehouse';
+  return 'other';
 }
 
 /** Short Persian-ish text for a quantity, e.g. "۳ کارتن + ۴". */

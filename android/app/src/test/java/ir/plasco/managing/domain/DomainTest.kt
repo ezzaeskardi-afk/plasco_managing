@@ -135,6 +135,16 @@ class UnitsTest {
         assertEquals(0, cartonPieces(-2, 24, -3))
         assertEquals(MAX_QTY, cartonPieces(Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE))
     }
+
+    @Test
+    fun `opening count depends on the chosen shelf`() {
+        assertEquals(OpeningPlace.Shop, openingPlaceOf("loc-shop", "مغازه"))
+        assertEquals(OpeningPlace.Shop, openingPlaceOf("x1", " مغازه "))
+        assertEquals(OpeningPlace.Warehouse, openingPlaceOf("loc-warehouse", "انبار"))
+        assertEquals(OpeningPlace.Warehouse, openingPlaceOf("x2", "انبار"))
+        assertEquals(OpeningPlace.Other, openingPlaceOf("loc-basement", "زیرزمین"))
+        assertEquals(OpeningPlace.Other, openingPlaceOf("x3", "ویترین"))
+    }
 }
 
 class CaretTest {

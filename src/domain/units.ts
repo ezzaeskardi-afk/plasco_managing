@@ -36,8 +36,9 @@ export function cartonPieces(cartons: number, perCarton: number, pieces: number)
 }
 
 /**
- * What the opening-stock field counts for the chosen shelf: the shop shelf is
- * counted in pieces, the warehouse in cartons, any other place in pieces.
+ * What the opening-stock fields count for the chosen shelf: the shop asks for
+ * cartons + shelf pieces, the warehouse for cartons only, any other place for
+ * pieces only.
  */
 export type OpeningPlace = 'shop' | 'warehouse' | 'other';
 
@@ -45,6 +46,18 @@ export function openingPlaceOf(location: { id: string; name: string }): OpeningP
   if (location.id === 'loc-shop' || normalizeFa(location.name) === 'مغازه') return 'shop';
   if (location.id === 'loc-warehouse' || normalizeFa(location.name) === 'انبار') return 'warehouse';
   return 'other';
+}
+
+/** Total pieces for the opening fields of the chosen place. */
+export function openingPiecesFor(
+  place: OpeningPlace,
+  cartons: number,
+  pieces: number,
+  packSize: number,
+): number {
+  if (place === 'warehouse') return cartonPieces(cartons, packSize, 0);
+  if (place === 'shop') return cartonPieces(cartons, packSize, pieces);
+  return cartonPieces(0, packSize, pieces);
 }
 
 /** Short Persian-ish text for a quantity, e.g. "۳ کارتن + ۴". */

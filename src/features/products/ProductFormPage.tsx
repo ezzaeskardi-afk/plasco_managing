@@ -28,7 +28,7 @@ import type { Brand, Category, Location, Product } from '@/db/types';
 import { matchProductByBarcode, normalizeBarcode, parseBarcodeList } from '@/domain/barcode';
 import { displayProductName, formatNumber, formatQty } from '@/domain/format';
 import { parseIntegerInput } from '@/domain/numbers';
-import { openingPlaceOf, piecesFrom } from '@/domain/units';
+import { openingPiecesFor, openingPlaceOf } from '@/domain/units';
 import { fa } from '@/i18n/fa';
 import { toastError, toastSuccess } from '@/lib/toast';
 import { useSettings } from '@/app/settings-context';
@@ -146,18 +146,22 @@ export function ProductFormPage() {
   } = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: EMPTY });
 
   const packSize = Math.max(1, parseIntegerInput(watch('packSize')) ?? 1);
-  // The opening count follows the chosen shelf: the shop shelf is counted in
-  // pieces, the warehouse in cartons (× per-carton), other places in pieces.
+  // The opening fields follow the chosen shelf: the shop asks for cartons +
+  // shelf pieces, the warehouse for cartons only, other places for pieces.
   const selectedLocation =
     locations.find((location) => location.id === openingLocationId) ?? locations[0];
   const openingPlace = selectedLocation ? openingPlaceOf(selectedLocation) : 'other';
   const openingIsWarehouse = openingPlace === 'warehouse';
-  const openingPieces = openingIsWarehouse
-    ? piecesFrom(Math.max(0, parseIntegerInput(openingCartons) ?? 0), 0, packSize)
-    : Math.max(0, parseIntegerInput(openingLoose) ?? 0);
+  const openingIsShop = openingPlace === 'shop';
+  const openingPieces = openingPiecesFor(
+    openingPlace,
+    Math.max(0, parseIntegerInput(openingCartons) ?? 0),
+    Math.max(0, parseIntegerInput(openingLoose) ?? 0),
+    packSize,
+  );
   const openingFieldLabel = openingIsWarehouse
     ? fa.products.openingWarehouse
-    : openingPlace === 'shop'
+    : openingIsShop
       ? fa.products.openingShelf
       : selectedLocation
         ? fa.products.openingAtLocation.replace('{location}', selectedLocation.name)
@@ -453,6 +457,18 @@ export function ProductFormPage() {
 
       <Section title={fa.products.sectionPack}>
         <div className="rounded-card border border-line bg-paper p-4">
+          {!isEdit ? (
+            <div className="mb-4">
+              <Label htmlFor="openingLocation">{fa.products.openingLocation}</Label>
+              <Select
+                id="openingLocation"
+                value={selectedLocation?.id ?? ''}
+                onValueChange={setOpeningLocationId}
+                options={locations.map((l) => ({ value: l.id, label: l.name }))}
+                placeholder={fa.stock.location}
+              />
+            </div>
+          ) : null}
           <NumberField
             id="packSize"
             label={fa.products.packSize}
@@ -461,16 +477,15 @@ export function ProductFormPage() {
           />
           {!isEdit ? (
             <>
-              <div>
-                <Label htmlFor="openingLocation">{fa.products.openingLocation}</Label>
-                <Select
-                  id="openingLocation"
-                  value={selectedLocation?.id ?? ''}
-                  onValueChange={setOpeningLocationId}
-                  options={locations.map((l) => ({ value: l.id, label: l.name }))}
-                  placeholder={fa.stock.location}
+              {openingIsShop ? (
+                <NumberField
+                  id="openingCartons"
+                  className="mt-4"
+                  label={fa.stock.cartons}
+                  value={openingCartons}
+                  onChange={setOpeningCartons}
                 />
-              </div>
+              ) : null}
               <NumberField
                 id="openingQty"
                 className="mt-4"
@@ -478,7 +493,7 @@ export function ProductFormPage() {
                 value={openingIsWarehouse ? openingCartons : openingLoose}
                 onChange={openingIsWarehouse ? setOpeningCartons : setOpeningLoose}
               />
-              <p className="mb-0 text-crate">
+              <p className="mb-0 mt-3 text-crate">
                 {fa.stock.liveTotal}:{' '}
                 <span className="tnum font-extrabold text-ink">{formatQty(openingPieces)}</span>{' '}
                 <span className="text-[0.9rem]">{fa.common.pieces}</span>

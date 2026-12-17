@@ -35,37 +35,48 @@ afterEach(cleanup);
 describe('ProductFormPage', () => {
   it('labels the opening count by the chosen shelf and converts warehouse cartons', async () => {
     renderNewProduct();
-    // Default shelf is the shop: pieces on the shop shelf, no bare «عدد» field.
+    // Default shelf is the shop: location first, then per-carton, cartons and shelf pieces.
     const shopField = await screen.findByLabelText(fa.products.openingShelf);
-    expect(screen.getByLabelText(fa.products.packSize)).toBeTruthy();
-    expect(screen.getByLabelText(fa.products.openingLocation)).toBeTruthy();
+    const cartonField = screen.getByLabelText(fa.stock.cartons);
+    const packField = screen.getByLabelText(fa.products.packSize);
+    const location = screen.getByLabelText(fa.products.openingLocation);
     expect(screen.queryByLabelText(fa.stock.pieces)).toBeNull();
-    expect(screen.queryByLabelText(fa.stock.cartons)).toBeNull();
+    expect(
+      location.compareDocumentPosition(packField) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      packField.compareDocumentPosition(cartonField) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      cartonField.compareDocumentPosition(shopField) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     // The old packaging unit and minimum-stock fields are gone from the form.
     expect(screen.queryByLabelText('واحد بسته')).toBeNull();
     expect(screen.queryByLabelText('کمترین موجودی')).toBeNull();
     expect(screen.queryByText('همهٔ موجودی‌ها با «عدد» ذخیره می‌شود.')).toBeNull();
 
-    fireEvent.change(screen.getByLabelText(fa.products.packSize), { target: { value: '12' } });
+    // Shop total = cartons × per-carton + shelf pieces.
+    fireEvent.change(packField, { target: { value: '12' } });
+    fireEvent.change(cartonField, { target: { value: '2' } });
     fireEvent.change(shopField, { target: { value: '3' } });
-    expect(screen.getByText('۳')).toBeTruthy();
+    expect(screen.getByText('۲۷')).toBeTruthy();
 
-    // Switching to the warehouse asks for cartons and multiplies by per-carton.
-    const location = screen.getByLabelText(fa.products.openingLocation);
+    // Switching to the warehouse hides the carton field, reuses that count and drops shelf pieces.
     fireEvent.keyDown(location, { key: 'ArrowDown' });
     const warehouse = await screen.findByRole('option', { name: 'انبار' });
     fireEvent.keyDown(warehouse, { key: 'Enter' });
     const warehouseField = await screen.findByLabelText(fa.products.openingWarehouse);
-    fireEvent.change(warehouseField, { target: { value: '2' } });
+    expect(screen.queryByLabelText(fa.stock.cartons)).toBeNull();
+    expect((warehouseField as HTMLInputElement).value).toBe('2');
     expect(screen.getByText('۲۴')).toBeTruthy();
 
-    // Any other shelf uses its own name and counts pieces.
+    // Any other shelf uses its own name, counts pieces only and keeps the shelf count.
     fireEvent.keyDown(location, { key: 'ArrowDown' });
     const basement = await screen.findByRole('option', { name: 'زیرزمین' });
     fireEvent.keyDown(basement, { key: 'Enter' });
     const basementField = await screen.findByLabelText('تعداد موجودی در زیرزمین');
-    // Other shelves share the pieces count and are not multiplied by cartons.
+    expect(screen.queryByLabelText(fa.stock.cartons)).toBeNull();
     expect((basementField as HTMLInputElement).value).toBe('3');
     expect(screen.getByText('۳')).toBeTruthy();
   });

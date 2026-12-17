@@ -29,8 +29,8 @@ import ir.plasco.managing.data.InsufficientStockException
 import ir.plasco.managing.data.LocationHasStockException
 import ir.plasco.managing.data.NewProduct
 import ir.plasco.managing.domain.OpeningPlace
-import ir.plasco.managing.domain.cartonPieces
 import ir.plasco.managing.domain.findProductByBarcode
+import ir.plasco.managing.domain.openingPiecesFor
 import ir.plasco.managing.domain.openingPlaceOf
 import ir.plasco.managing.domain.displayProductName
 import ir.plasco.managing.domain.formatNumber
@@ -129,20 +129,22 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     val selectedLocation = locations.firstOrNull { it.id == locationId } ?: locations.firstOrNull()
     val openingPlace = selectedLocation?.let { openingPlaceOf(it.id, it.name) } ?: OpeningPlace.Other
     val openingIsWarehouse = openingPlace == OpeningPlace.Warehouse
+    val openingIsShop = openingPlace == OpeningPlace.Shop
     val openingLabel = when {
         openingIsWarehouse -> Fa.products.openingWarehouse
-        openingPlace == OpeningPlace.Shop -> Fa.products.openingShelf
+        openingIsShop -> Fa.products.openingShelf
         selectedLocation != null -> Fa.products.openingAtLocation.replace("{location}", selectedLocation.name)
         else -> Fa.products.openingStock
     }
     val entrySize = (parseIntegerInput(packSize) ?: 1).coerceAtLeast(1)
-    // شمارش اول کار تابع مکان است: قفسهٔ مغازه و بقیهٔ مکان‌ها «عدد»، انبار «کارتن»
-    // که در تعداد در کارتن ضرب می‌شود.
-    val entryPieces = if (openingIsWarehouse) {
-        cartonPieces(parseIntegerInput(cartonsIn) ?: 0, entrySize, 0)
-    } else {
-        (parseIntegerInput(piecesIn) ?: 0).coerceAtLeast(0)
-    }
+    // شمارش اول کار تابع مکان است: مغازه «کارتن × تعداد در کارتن + قفسه»، انبار
+    // فقط «کارتن × تعداد در کارتن» و بقیهٔ مکان‌ها فقط «عدد».
+    val entryPieces = openingPiecesFor(
+        openingPlace,
+        parseIntegerInput(cartonsIn) ?: 0,
+        parseIntegerInput(piecesIn) ?: 0,
+        entrySize,
+    )
 
     fun save() {
         // هیچ فیلدی اجباری نیست (AGENTS.md بخش ۲۵): نام خالی هم ذخیره می‌شود و
@@ -165,11 +167,12 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             return
         }
         val size = (parseIntegerInput(packSize) ?: 1).coerceAtLeast(1)
-        val initial = if (openingIsWarehouse) {
-            cartonPieces(parseIntegerInput(cartonsIn) ?: 0, size, 0)
-        } else {
-            (parseIntegerInput(piecesIn) ?: 0).coerceAtLeast(0)
-        }
+        val initial = openingPiecesFor(
+            openingPlace,
+            parseIntegerInput(cartonsIn) ?: 0,
+            parseIntegerInput(piecesIn) ?: 0,
+            size,
+        )
         busy = true
         scope.launch {
             // عکس مثل بقیهٔ فیلدها با همین ذخیره می‌نشیند: انتخاب‌شده را می‌نویسد و
@@ -327,22 +330,28 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             }
         }
 
-        // پنل «موجودی»: «تعداد در کارتن» و «محل موجودی» و یک فیلد تعداد که با
-        // مکان عوض می‌شود — مغازه «تعداد موجودی در قفسه مغازه» (عدد)، انبار
-        // «تعداد موجودی کارتن در انبار» (کارتن × تعداد در کارتن)، بقیه با نام خودشان.
+        // پنل «موجودی»: اول «محل موجودی»، زیرش «تعداد در کارتن» و بعد فیلدهای
+        // تعداد همان مکان — مغازه «تعداد کارتن» + «تعداد موجودی در قفسه مغازه»،
+        // انبار «تعداد موجودی کارتن در انبار» و بقیه «تعداد موجودی در {نام مکان}».
         item { SectionTitle(Fa.products.sectionPack, Modifier.padding(horizontal = 12.dp)) }
         item {
             Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
-                NumberField(Fa.products.packSize, packSize, { packSize = it })
                 if (existing == null) {
                     if (locations.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
                         Text(Fa.products.initialLocation, style = MaterialTheme.typography.labelMedium)
                         ChipRow(
                             options = locations.map { it.id to it.name },
                             selected = selectedLocation?.id.orEmpty(),
                             onSelect = { locationId = it },
                         )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                NumberField(Fa.products.packSize, packSize, { packSize = it })
+                if (existing == null) {
+                    if (openingIsShop) {
+                        Spacer(Modifier.height(8.dp))
+                        NumberField(Fa.movements.cartons, cartonsIn, { cartonsIn = it })
                     }
                     Spacer(Modifier.height(8.dp))
                     if (openingIsWarehouse) {

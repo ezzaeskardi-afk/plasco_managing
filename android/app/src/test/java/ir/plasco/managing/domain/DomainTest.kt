@@ -145,6 +145,15 @@ class UnitsTest {
         assertEquals(OpeningPlace.Other, openingPlaceOf("loc-basement", "زیرزمین"))
         assertEquals(OpeningPlace.Other, openingPlaceOf("x3", "ویترین"))
     }
+
+    @Test
+    fun `opening pieces follow the chosen shelf`() {
+        assertEquals(27, openingPiecesFor(OpeningPlace.Shop, 2, 3, 12))
+        assertEquals(24, openingPiecesFor(OpeningPlace.Shop, 2, 0, 12))
+        assertEquals(24, openingPiecesFor(OpeningPlace.Warehouse, 2, 3, 12))
+        assertEquals(3, openingPiecesFor(OpeningPlace.Other, 2, 3, 12))
+        assertEquals(3, openingPiecesFor(OpeningPlace.Other, -2, 3, 12))
+    }
 }
 
 class CaretTest {

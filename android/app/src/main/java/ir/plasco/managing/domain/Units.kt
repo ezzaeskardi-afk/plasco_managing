@@ -27,12 +27,20 @@ enum class OpeningPlace { Shop, Warehouse, Other }
 
 /**
  * مغازه و انبار با شناسه یا نام شناخته می‌شوند تا دادهٔ بازیابی‌شده هم درست
- * رفتار کند؛ بقیهٔ مکان‌ها عمومی‌اند و بر حسب عدد شمرده می‌شوند.
+ * رفتار کند؛ مغازه «کارتن + قفسه» می‌پرسد، انبار فقط «کارتن» و بقیهٔ مکان‌ها
+ * فقط «عدد».
  */
 fun openingPlaceOf(id: String, name: String): OpeningPlace = when {
     id == "loc-shop" || normalizeFa(name) == "مغازه" -> OpeningPlace.Shop
     id == "loc-warehouse" || normalizeFa(name) == "انبار" -> OpeningPlace.Warehouse
     else -> OpeningPlace.Other
+}
+
+/** تعداد کل موجودی اولیه بر اساس مکان انتخاب‌شده. */
+fun openingPiecesFor(place: OpeningPlace, cartons: Int, pieces: Int, packSize: Int): Int = when (place) {
+    OpeningPlace.Warehouse -> cartonPieces(cartons, packSize, 0)
+    OpeningPlace.Shop -> cartonPieces(cartons, packSize, pieces)
+    OpeningPlace.Other -> cartonPieces(0, packSize, pieces)
 }
 
 /** یک تعداد کل را به بسته + عدد می‌شکند. packSize = ۱ فقط عدد می‌دهد. */

@@ -1,5 +1,6 @@
 package ir.plasco.managing.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +47,7 @@ import ir.plasco.managing.model.ID
 import ir.plasco.managing.ui.Fa
 import ir.plasco.managing.ui.LocalAppContainer
 import ir.plasco.managing.ui.LocalShowMessage
+import ir.plasco.managing.ui.LocalUnsavedChangesGuard
 import ir.plasco.managing.ui.components.ChipRow
 import ir.plasco.managing.ui.components.EmptyState
 import ir.plasco.managing.ui.components.NumberField
@@ -102,6 +105,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     var locationId by rememberSaveable(key) { mutableStateOf(locations.firstOrNull()?.id.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
 
     // A shelf deleted while this form was open must not receive the initial
     // stock (the repo would reject it); fall back to the first live location.
@@ -151,6 +155,46 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         parseIntegerInput(piecesIn) ?: 0,
         entrySize,
     )
+
+    // همان محافظ نسخهٔ وب (`ProductFormPage`): خروج از فرمِ دارای تغییرِ
+    // ذخیره‌نشده بی‌صدا نیست — نه با فلش/بک سیستم، نه با تپ نوار پایین.
+    val base = remember(key) {
+        if (existing == null) {
+            FormBase()
+        } else {
+            FormBase(
+                name = existing.name,
+                code = existing.code,
+                buyPrice = formatNumber(existing.buyPrice),
+                retailPrice = formatNumber(existing.retailPrice),
+                wholesale = existing.wholesalePrice?.let { formatNumber(it) }.orEmpty(),
+                packSize = existing.packSize.toString(),
+                note = existing.note.orEmpty(),
+                barcodes = existing.barcodes.joinToString("\n"),
+                brandId = existing.brandId.orEmpty(),
+                categoryId = existing.categoryId.orEmpty(),
+            )
+        }
+    }
+    val dirty = name != base.name ||
+        code != base.code ||
+        buyPrice != base.buyPrice ||
+        retailPrice != base.retailPrice ||
+        wholesale != base.wholesale ||
+        packSize != base.packSize ||
+        note != base.note ||
+        barcodes != base.barcodes ||
+        brandId != base.brandId ||
+        categoryId != base.categoryId ||
+        newCategory.isNotBlank() ||
+        photoPending != null ||
+        photoCleared ||
+        (existing == null && entryPieces > 0)
+
+    fun requestLeave() {
+        if (busy) return
+        if (dirty) confirmDiscard = true else onDone()
+    }
 
     fun save() {
         // هیچ فیلدی اجباری نیست (AGENTS.md بخش ۲۵): نام خالی هم ذخیره می‌شود و
@@ -250,12 +294,32 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         return
     }
 
+    val leaveGuard = LocalUnsavedChangesGuard.current
+    DisposableEffect(leaveGuard, dirty) {
+        if (dirty) {
+            leaveGuard?.activate(
+                title = Fa.products.discardTitle,
+                body = Fa.products.discardBody,
+                confirmLabel = Fa.products.discardLeave,
+                dismissLabel = Fa.products.keepEditing,
+            )
+        } else {
+            leaveGuard?.deactivate()
+        }
+        onDispose {
+            if (dirty) leaveGuard?.deactivate()
+        }
+    }
+    BackHandler(enabled = busy || dirty) {
+        if (!busy && dirty) confirmDiscard = true
+    }
+
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
             ScreenHeader(
                 title = if (existing == null) Fa.products.newProduct else Fa.products.editTitle,
                 subtitle = existing?.code,
-                onBack = onDone,
+                onBack = { requestLeave() },
             )
         }
 
@@ -483,6 +547,25 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         )
     }
 
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(Fa.products.discardTitle) },
+            text = { Text(Fa.products.discardBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDiscard = false
+                        onDone()
+                    },
+                ) { Text(Fa.products.discardLeave, color = toneColor(StockState.Out)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text(Fa.products.keepEditing) }
+            },
+        )
+    }
+
     if (confirmDelete && existing != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -506,6 +589,20 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         )
     }
 }
+
+/** مقادیر اولیهٔ فرم برای تشخیص «تغییر ذخیره‌نشده». */
+private data class FormBase(
+    val name: String = "",
+    val code: String = "",
+    val buyPrice: String = "",
+    val retailPrice: String = "",
+    val wholesale: String = "",
+    val packSize: String = "1",
+    val note: String = "",
+    val barcodes: String = "",
+    val brandId: String = "",
+    val categoryId: String = "",
+)
 
 /** خطاها را به جملهٔ فارسی تبدیل می‌کند. */
 internal fun messageFor(error: Throwable): String = when {

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -130,6 +131,8 @@ fun AppRoot(container: AppContainer) {
         // otherwise the default "system" would overwrite a saved "dark" first.
         ApplyAppNightMode(mode = settings.theme, enabled = loaded)
         val navController = rememberNavController()
+        val leaveGuard = remember { UnsavedChangesGuard() }
+        var pendingTabAction by remember { mutableStateOf<(() -> Unit)?>(null) }
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         val showMessage: (String) -> Unit = { message ->
@@ -142,6 +145,7 @@ fun AppRoot(container: AppContainer) {
         androidx.compose.runtime.CompositionLocalProvider(
             LocalAppContainer provides container,
             LocalShowMessage provides showMessage,
+            LocalUnsavedChangesGuard provides leaveGuard,
         ) {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 val failure = bootError
@@ -159,7 +163,14 @@ fun AppRoot(container: AppContainer) {
                     val route = backStackEntry?.destination?.route
                     Scaffold(
                         snackbarHost = { SnackbarHost(snackbar) },
-                        bottomBar = { BottomBar(navController, route) },
+                        bottomBar = {
+                            BottomBar(
+                                navController = navController,
+                                route = route,
+                                leaveGuard = leaveGuard,
+                                onBlocked = { action -> pendingTabAction = action },
+                            )
+                        },
                     ) { padding ->
                         if (!loaded) {
                             BootSkeleton(Modifier.padding(padding))
@@ -267,6 +278,28 @@ fun AppRoot(container: AppContainer) {
                         }
                     }
                 }
+                val blockedAction = pendingTabAction
+                if (blockedAction != null) {
+                    AlertDialog(
+                        onDismissRequest = { pendingTabAction = null },
+                        title = { Text(leaveGuard.title) },
+                        text = { Text(leaveGuard.body) },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    pendingTabAction = null
+                                    leaveGuard.deactivate()
+                                    blockedAction()
+                                },
+                            ) { Text(leaveGuard.confirmLabel) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pendingTabAction = null }) {
+                                Text(leaveGuard.dismissLabel)
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -274,7 +307,12 @@ fun AppRoot(container: AppContainer) {
 }
 
 @Composable
-private fun BottomBar(navController: NavHostController, route: String?) {
+private fun BottomBar(
+    navController: NavHostController,
+    route: String?,
+    leaveGuard: UnsavedChangesGuard?,
+    onBlocked: (() -> Unit) -> Unit,
+) {
     val tabs = listOf(
         Tab(Routes.Home, Fa.nav.home, Icons.Filled.Home),
         Tab(Routes.Products, Fa.nav.products, Icons.Filled.ShoppingCart),
@@ -288,7 +326,8 @@ private fun BottomBar(navController: NavHostController, route: String?) {
                 Routes.Products ->
                     route?.startsWith(Routes.Products) == true
                 Routes.MovementNew -> route?.startsWith(Routes.MovementNew) == true
-                Routes.More -> route == Routes.More || route == Routes.Data
+                Routes.More ->
+                    route == Routes.More || route == Routes.Data || route == Routes.StockTake
                 else -> route == tab.route
             }
             NavigationBarItem(
@@ -299,29 +338,62 @@ private fun BottomBar(navController: NavHostController, route: String?) {
                     val startId = runCatching {
                         navController.graph.findStartDestination().id
                     }.getOrNull() ?: return@NavigationBarItem
-                    if (tab.route == Routes.MovementNew) {
-                        // روی خود فرم حرکت، تپ دوباره نباید ورودی‌های نیمه‌کاره را
-                        // پاک کند.
-                        if (route?.startsWith(Routes.MovementNew) == true) return@NavigationBarItem
-                        // «ثبت» مثل بقیهٔ تب‌ها اول پشتهٔ تب فعلی را با ذخیرهٔ
-                        // وضعیتش کنار می‌گذارد. قبلاً این تب popUpTo نداشت و فرم
-                        // حرکت را روی پشتهٔ «کالاها» سوار می‌کرد؛ بعد تپ «کالاها»
-                        // همان پشتهٔ ذخیره‌شده را با فرم حرکت در بالا برمی‌گرداند
-                        // و نوار پایین «قفل‌شده» به نظر می‌رسید. restoreState ندارد
-                        // تا هر بار فرم تازه باز شود.
-                        navController.navigate(Routes.movementNew()) {
-                            popUpTo(startId) { saveState = true }
-                            launchSingleTop = true
-                        }
-                    } else {
-                        // هر تب وضعیت خودش (اسکرول و جست‌وجو) را نگه می‌دارد؛
-                        // برگشت به تب قبلی همان لحظه می‌آید، نه از صفر.
-                        navController.navigate(tab.route) {
-                            popUpTo(startId) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
+                    // تپ روی تبی که همین حالا ریشه‌اش باز است کاری ندارد؛ این
+                    // زودهنگام از pop/restore بی‌مورد و اجرای دوبارهٔ افکت‌ها
+                    // جلوگیری می‌کند. «ثبت» هم روی خود فرم حرکت (با هر پارامتری
+                    // که باز شده) نباید ورودی‌های نیمه‌کاره را پاک کند.
+                    if (selected && (route == tab.route || tab.route == Routes.MovementNew)) {
+                        return@NavigationBarItem
+                    }
+                    val navigateTab: () -> Unit = {
+                        when (tab.route) {
+                            Routes.Home -> {
+                                // تلهٔ saveState/restoreState (AGENTS.md §۴۰): تپ
+                                // «خانه» هم با restoreState می‌رفت، و popUpTo(start)
+                                // پشتهٔ کالا/فرمِ بالای خانه را زیر شناسهٔ خودِ خانه
+                                // ذخیره می‌کرد؛ نتیجه این بود که تپ خانه همان صفحه
+                                // را برمی‌گرداند و نوار پایین «قفل» می‌شد. خانه همیشه
+                                // باید خودش را نشان بدهد، پس وضعیت ذخیره‌شده‌اش را
+                                // هرگز برنمی‌گردانیم (پشتهٔ تبِ فعلی همچنان ذخیره
+                                // می‌شود تا با تپ همان تب برگردد).
+                                navController.navigate(Routes.Home) {
+                                    popUpTo(startId) { saveState = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                            Routes.MovementNew -> {
+                                // «ثبت» مثل بقیهٔ تب‌ها اول پشتهٔ تب فعلی را با ذخیرهٔ
+                                // وضعیتش کنار می‌گذارد. restoreState ندارد تا هر بار
+                                // فرم تازه باز شود. روی خود فرم، تپ دوباره ورودی‌های
+                                // نیمه‌کاره را پاک نمی‌کند (بالا، selected).
+                                navController.navigate(Routes.movementNew()) {
+                                    popUpTo(startId) { saveState = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                            else -> {
+                                // هر تب وضعیت خودش (اسکرول و جست‌وجو) را نگه می‌دارد؛
+                                // برگشت به تب قبلی همان لحظه می‌آید، نه از صفر.
+                                navController.navigate(tab.route) {
+                                    popUpTo(startId) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                                // الگوی بالا کل پشتهٔ ذخیره‌شده را برمی‌گرداند، از جمله
+                                // صفحهٔ جزئیات/فرمی که موقع ترک تب باز بود. تپ نوار
+                                // پایین یعنی «خودِ این بخش» (رفتار وب)، پس صفحه‌های
+                                // تودرتو را برمی‌داریم و فقط ریشه با اسکرول/جست‌وجوی
+                                // ذخیره‌شده می‌ماند؛ وگرنه تپ «کالاها» می‌توانست
+                                // دوباره همان فرم کالا را باز کند.
+                                if (navController.currentDestination?.route != tab.route) {
+                                    navController.popBackStack(tab.route, inclusive = false)
+                                }
+                            }
                         }
                     }
+                    // فرم کالا با تغییر ذخیره‌نشده نباید با تپ نوار پایین بی‌صدا
+                    // پاک شود؛ همان گفت‌وگوی «دور بریزم؟» قبل از جابه‌جایی می‌آید.
+                    if (leaveGuard?.active == true) onBlocked(navigateTab) else navigateTab()
                 },
                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                 label = { Text(tab.label) },

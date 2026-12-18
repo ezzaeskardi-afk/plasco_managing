@@ -1,6 +1,7 @@
 package ir.plasco.managing.ui.screens
 
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -232,8 +233,13 @@ fun DataScreen(onBack: () -> Unit) {
         }
     }
 
+    // A backup/restore/import runs in this screen's coroutine scope; leaving
+    // the screen cancels it and can drop an in-flight export. Block both back
+    // paths until the operation finishes (the buttons are already disabled).
+    BackHandler(enabled = busy) { }
+
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item { ScreenHeader(title = Fa.backup.title, onBack = onBack) }
+        item { ScreenHeader(title = Fa.backup.title, onBack = { if (!busy) onBack() }) }
 
         item {
             Panel(modifier = Modifier.padding(horizontal = 12.dp)) {

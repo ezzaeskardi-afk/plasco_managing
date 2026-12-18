@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -49,6 +50,7 @@ import ir.plasco.managing.domain.formatNumber
 import ir.plasco.managing.domain.parseIntegerInput
 import ir.plasco.managing.model.ID
 import ir.plasco.managing.model.Product
+import ir.plasco.managing.model.StockTake
 import ir.plasco.managing.model.StockTakeStatus
 import ir.plasco.managing.ui.Fa
 import ir.plasco.managing.ui.LocalAppContainer
@@ -92,6 +94,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
     // pending (blank map entries are just cleared fields, not work).
     var discardBack by remember { mutableStateOf(false) }
     var discardLocation by remember { mutableStateOf<String?>(null) }
+    var discardResume by remember { mutableStateOf<ID?>(null) }
 
     val active = remember(products) { products.filter { it.active } }
     // کالاهای زنده (حذف‌نشده)؛ همان قاعدهٔ `listProducts` نسخهٔ وب. کالایی که
@@ -155,6 +158,23 @@ fun StockTakeScreen(onBack: () -> Unit) {
                     container.drafts.write(StockTakeDraft(location, resume, pending))
                 }
             }
+    }
+
+    // Leaving the tab within the 400 ms debounce window (or clearing the last
+    // count and backing out) used to keep the previous draft: a deleted count
+    // came back, or the last few keystrokes vanished. Flush the latest state
+    // synchronously on disposal; explicit apply/discard already cleared counts.
+    DisposableEffect(Unit) {
+        onDispose {
+            if (draftRestored) {
+                val pending = counts.filterValues { it.isNotBlank() }
+                if (locationId.isEmpty() || pending.isEmpty()) {
+                    container.drafts.clear()
+                } else {
+                    container.drafts.write(StockTakeDraft(locationId, resumeId, pending))
+                }
+            }
+        }
     }
 
     // فقط متن‌های عددی معتبر شمرده می‌شوند؛ «اعمال» هم از همین نقشه تغذیه می‌شود
@@ -251,6 +271,34 @@ fun StockTakeScreen(onBack: () -> Unit) {
             counts.clear()
             resumeId = null
             container.drafts.clear()
+        }
+    }
+
+    // Continuing a saved session is a switch of working set just like changing
+    // the location; pending counts must not be replaced without the dialog.
+    fun resumeTake(id: ID) {
+        scope.launch {
+            val saved = container.stock.itemsOf(id)
+            val take = stockTakes.firstOrNull { it.id == id && it.status == StockTakeStatus.Open }
+                ?: return@launch
+            locationId = take.locationId
+            counts.clear()
+            // همهٔ شمارش‌های جلسه برمی‌گردند — حتی کالایی که از آن موقع
+            // غیرفعال شده؛ وب هم آیتم‌ها را بی‌فیلتر برمی‌گرداند.
+            saved.forEach { counts[it.productId] = it.counted.toString() }
+            resumeId = take.id
+        }
+    }
+
+    fun requestResume(take: StockTake) {
+        if (busy) return
+        // Re-tapping «ادامهٔ شمارش» on the session already open here must not
+        // overwrite what is being typed; if all fields are blank it reloads.
+        if (resumeId == take.id && hasPendingCounts) return
+        if (hasPendingCounts) {
+            discardResume = take.id
+        } else {
+            resumeTake(take.id)
         }
     }
 
@@ -367,18 +415,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
                             // مکان و شمارش‌های قبلی‌اش برمی‌گردند و دوباره ثبت می‌شود.
                             StockTakeStatus.Open -> OutlinedButton(
                                 enabled = !busy,
-                                onClick = {
-                                    scope.launch {
-                                        val saved = container.stock.itemsOf(take.id)
-                                        locationId = take.locationId
-                                        counts.clear()
-                                        // همهٔ شمارش‌های جلسه برمی‌گردند — حتی کالایی که
-                                        // از آن موقع غیرفعال شده؛ وب هم آیتم‌ها را
-                                        // بی‌فیلتر برمی‌گرداند و در «ثبت شمارش» حساب می‌کند.
-                                        saved.forEach { counts[it.productId] = it.counted.toString() }
-                                        resumeId = take.id
-                                    }
-                                },
+                                onClick = { requestResume(take) },
                             ) { Text(Fa.stocktake.resume) }
                             StockTakeStatus.Cancelled -> Unit
                         }
@@ -488,7 +525,15 @@ fun StockTakeScreen(onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmApply = false },
             title = { Text(Fa.common.confirm) },
-            text = { Text(Fa.stocktake.applyConfirm.replace("{count}", formatNumber(changes))) },
+            text = {
+                Text(
+                    if (changes == 0) {
+                        Fa.stocktake.applyEmptyConfirm
+                    } else {
+                        Fa.stocktake.applyConfirm.replace("{count}", formatNumber(changes))
+                    },
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -502,11 +547,13 @@ fun StockTakeScreen(onBack: () -> Unit) {
     }
 
     val targetLocation = discardLocation
-    if (discardBack || targetLocation != null) {
+    val targetResume = discardResume
+    if (discardBack || targetLocation != null || targetResume != null) {
         AlertDialog(
             onDismissRequest = {
                 discardBack = false
                 discardLocation = null
+                discardResume = null
             },
             title = { Text(Fa.stocktake.discardTitle) },
             text = { Text(Fa.stocktake.discardBody) },
@@ -515,13 +562,14 @@ fun StockTakeScreen(onBack: () -> Unit) {
                     onClick = {
                         discardBack = false
                         discardLocation = null
+                        discardResume = null
                         counts.clear()
                         resumeId = null
                         container.drafts.clear()
-                        if (targetLocation != null) {
-                            locationId = targetLocation
-                        } else {
-                            onBack()
+                        when {
+                            targetResume != null -> resumeTake(targetResume)
+                            targetLocation != null -> locationId = targetLocation
+                            else -> onBack()
                         }
                     },
                 ) { Text(Fa.stocktake.discard) }
@@ -531,6 +579,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
                     onClick = {
                         discardBack = false
                         discardLocation = null
+                        discardResume = null
                     },
                 ) { Text(Fa.stocktake.keepCounting) }
             },

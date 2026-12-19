@@ -2,8 +2,11 @@ package ir.plasco.managing.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * همهٔ سرویس‌های برنامه در یک جا. عمداً بدون کتابخانهٔ تزریق وابستگی:
@@ -16,11 +19,21 @@ class AppContainer(context: Context) {
     val stock: StockRepo = StockRepo(db, hub)
     val products: ProductRepo = ProductRepo(db, hub, stock)
     val photos: PhotoStore = PhotoStore(db, hub)
-    val labels: LabelRepo = LabelRepo(db, hub)
+    val drafts: StockTakeDrafts = StockTakeDrafts(appContext)
+    val photoDrafts: PhotoDraftStore = PhotoDraftStore(File(appContext.cacheDir, "product-photo-drafts"))
+    val labels: LabelRepo = LabelRepo(db, hub) { id -> drafts.read()?.locationId == id }
     val settings: SettingsRepo = SettingsRepo(db, hub)
     val backup: BackupRepo = BackupRepo(db, hub, stock)
-    val drafts: StockTakeDrafts = StockTakeDrafts(appContext)
+    val dataOps: DataOps = DataOps()
     val costLock: CostLock = CostLock()
+
+    /**
+     * کارهای نوشتنیِ مهم (ثبت حرکت، ذخیرهٔ کالا، بکاپ/بازیابی، ثبت شمارش)
+     * نباید با ترک صفحه یا از بین رفتن scope ترکیب وسط کار لغو شوند. این scope
+     * تا پایان عمر برنامه زنده است و روی ترد اصلی state را برمی‌گرداند؛ خود
+     * مخزن‌ها نوشتن دیسک را روی IO انجام می‌دهند.
+     */
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** یک بار در شروع برنامه؛ جدول‌ها ساخته و همه‌چیز خوانده می‌شود. */
     suspend fun boot() {

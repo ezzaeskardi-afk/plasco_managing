@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,9 +42,11 @@ import kotlinx.coroutines.launch
 internal fun CostLockPanel(settings: Settings) {
     val container = LocalAppContainer.current
     val showMessage = LocalShowMessage.current
-    val scope = rememberCoroutineScope()
     val unlocked by container.costLock.unlocked.collectAsStateWithLifecycle()
 
+    // رمزها عمداً در `remember` می‌مانند، نه `rememberSaveable`: وضعیت ذخیره‌شده
+    // ممکن است در Bundle/دیسک سیستم بنشیند و رمز نباید از پردازه بیرون برود؛
+    // کاربر با چرخش صفحه فقط همان فیلد رمز را دوباره تایپ می‌کند.
     var pinDraft by remember { mutableStateOf("") }
     var pinConfirm by remember { mutableStateOf("") }
     var unlockPin by remember { mutableStateOf("") }
@@ -73,7 +74,8 @@ internal fun CostLockPanel(settings: Settings) {
                 checked = settings.costLockEnabled,
                 onCheckedChange = { value ->
                     message = null
-                    scope.launch {
+                    // scope برنامه: ترک «بیشتر» وسط ذخیره نباید تغییر قفل قیمت را لغو کند.
+                    container.appScope.launch {
                         if (!value) {
                             container.settings.update { current ->
                                 current.copy(costLockEnabled = false, costLockPinHash = null)
@@ -116,7 +118,8 @@ internal fun CostLockPanel(settings: Settings) {
                 enabled = pinReady,
                 onClick = {
                     val hash = PinHash.sha256(pinDraft)
-                    scope.launch {
+                    // scope برنامه: ذخیرهٔ رمز و باز کردن قفل با ترک صفحه لغو نشود.
+                    container.appScope.launch {
                         container.settings.update { current ->
                             current.copy(costLockPinHash = hash, costLockEnabled = true)
                         }

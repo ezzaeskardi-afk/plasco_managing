@@ -131,7 +131,7 @@ fun AppRoot(container: AppContainer) {
         // otherwise the default "system" would overwrite a saved "dark" first.
         ApplyAppNightMode(mode = settings.theme, enabled = loaded)
         val navController = rememberNavController()
-        val leaveGuard = remember { UnsavedChangesGuard() }
+        val leaveGuard = remember { ScreenGuard() }
         var pendingTabAction by remember { mutableStateOf<(() -> Unit)?>(null) }
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
@@ -145,7 +145,7 @@ fun AppRoot(container: AppContainer) {
         androidx.compose.runtime.CompositionLocalProvider(
             LocalAppContainer provides container,
             LocalShowMessage provides showMessage,
-            LocalUnsavedChangesGuard provides leaveGuard,
+            LocalScreenGuard provides leaveGuard,
         ) {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 val failure = bootError
@@ -278,27 +278,46 @@ fun AppRoot(container: AppContainer) {
                         }
                     }
                 }
+                // کارِ صفحه ممکن است وسط باز بودن پیام «مشغول» تمام شود؛ آن‌وقت
+                // دیگر چیزی برای پرسیدن نیست و تپِ ذخیره‌شده نباید بعداً خودش
+                // گفت‌وگو را عوض کند یا صفحهٔ خالی نشان بدهد.
                 val blockedAction = pendingTabAction
-                if (blockedAction != null) {
-                    AlertDialog(
-                        onDismissRequest = { pendingTabAction = null },
-                        title = { Text(leaveGuard.title) },
-                        text = { Text(leaveGuard.body) },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    pendingTabAction = null
-                                    leaveGuard.deactivate()
-                                    blockedAction()
-                                },
-                            ) { Text(leaveGuard.confirmLabel) }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { pendingTabAction = null }) {
-                                Text(leaveGuard.dismissLabel)
-                            }
-                        },
-                    )
+                LaunchedEffect(blockedAction, leaveGuard.blocked) {
+                    if (blockedAction != null && !leaveGuard.blocked) pendingTabAction = null
+                }
+                if (blockedAction != null && leaveGuard.blocked) {
+                    // مشغول‌بودن مقدم است: تا کار در جریان است هیچ خروجی نیست
+                    // و فقط می‌شود صبر کرد؛ بعد از آن پرسش دورریختن می‌آید.
+                    if (leaveGuard.busy) {
+                        AlertDialog(
+                            onDismissRequest = { pendingTabAction = null },
+                            title = { Text(Fa.common.busyTitle) },
+                            text = { Text(Fa.common.busyBody) },
+                            confirmButton = {
+                                TextButton(onClick = { pendingTabAction = null }) { Text(Fa.common.ok) }
+                            },
+                        )
+                    } else {
+                        AlertDialog(
+                            onDismissRequest = { pendingTabAction = null },
+                            title = { Text(leaveGuard.title) },
+                            text = { Text(leaveGuard.body) },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        pendingTabAction = null
+                                        leaveGuard.discard()
+                                        blockedAction()
+                                    },
+                                ) { Text(leaveGuard.confirmLabel) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { pendingTabAction = null }) {
+                                    Text(leaveGuard.dismissLabel)
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -310,7 +329,7 @@ fun AppRoot(container: AppContainer) {
 private fun BottomBar(
     navController: NavHostController,
     route: String?,
-    leaveGuard: UnsavedChangesGuard?,
+    leaveGuard: ScreenGuard?,
     onBlocked: (() -> Unit) -> Unit,
 ) {
     val tabs = listOf(
@@ -391,9 +410,9 @@ private fun BottomBar(
                             }
                         }
                     }
-                    // فرم کالا با تغییر ذخیره‌نشده نباید با تپ نوار پایین بی‌صدا
-                    // پاک شود؛ همان گفت‌وگوی «دور بریزم؟» قبل از جابه‌جایی می‌آید.
-                    if (leaveGuard?.active == true) onBlocked(navigateTab) else navigateTab()
+                    // فرمِ دارای تغییر ذخیره‌نشده یا کار در جریان نباید با تپ نوار
+                    // پایین بی‌صدا پاک شود؛ اول پرسش/پیام می‌آید.
+                    if (leaveGuard?.blocked == true) onBlocked(navigateTab) else navigateTab()
                 },
                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                 label = { Text(tab.label) },

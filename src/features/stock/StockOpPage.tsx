@@ -1,7 +1,13 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ScanLine, Search } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useBlocker,
+  useNavigate,
+  useParams,
+  useSearchParams,
+  type BlockerFunction,
+} from 'react-router-dom';
 import { CartonInput } from '@/components/common/CartonInput';
 import { Button } from '@/components/ui/button';
 import { Input, Label, Textarea } from '@/components/ui/input';
@@ -79,6 +85,9 @@ export function StockOpPage() {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  // هر تغییری که کاربر در فرم داده (کالا، مکان، تعداد، توضیح) و هنوز ثبت
+  // نشده؛ همان قرارداد محافظ «تغییر ذخیره‌نشده» فرم کالا و شمارش انبار.
+  const [dirty, setDirty] = useState(false);
 
   const product = useMemo(
     () => (products ?? []).find((p) => p.id === productId),
@@ -140,6 +149,44 @@ export function StockOpPage() {
     setTargetQty('');
   }, [product?.id]);
 
+  // همان محافظ نسخهٔ اندروید (`ScreenGuard`): هم تغییر ذخیره‌نشده و هم کارِ در
+  // جریان جلوی خروج را می‌گیرد. خروجِ موفقِ خودِ فرم با allowLeaveRef رد می‌شود.
+  const allowLeaveRef = useRef(false);
+  const blocker = useBlocker(
+    useCallback<BlockerFunction>(
+      ({ currentLocation, nextLocation }) =>
+        !allowLeaveRef.current &&
+        (dirty || busy) &&
+        currentLocation.pathname !== nextLocation.pathname,
+      [dirty, busy],
+    ),
+  );
+
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    if (busy) {
+      window.alert(`${fa.common.busyTitle}\n\n${fa.common.busyBody}`);
+      blocker.reset();
+      return;
+    }
+    if (window.confirm(`${fa.products.discardTitle}\n\n${fa.products.discardBody}`)) {
+      allowLeaveRef.current = true;
+      blocker.proceed();
+    } else {
+      blocker.reset();
+    }
+  }, [blocker, busy]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
   if (!products || !locations) return <p className="text-crate">{fa.common.loading}</p>;
 
   if (!op) {
@@ -161,17 +208,20 @@ export function StockOpPage() {
 
   const handleScan = (code: string) => {
     setScanOpen(false);
+    if (busy) return;
     const found = matchProductByBarcode(products, code);
     if (!found) {
       toastError(`${fa.scan.notFound} ${code}`);
       return;
     }
+    if (found.id !== productId || term !== '') setDirty(true);
     setProductId(found.id);
     setTerm('');
     toastSuccess(displayProductName(found.name));
   };
 
   const submit = async () => {
+    if (busy) return;
     if (!product) {
       toastError(fa.stock.pickProduct);
       return;
@@ -250,6 +300,8 @@ export function StockOpPage() {
         }).catch(() => undefined);
       }
       localStorage.setItem(LAST_LOCATION_KEY, locationId);
+      allowLeaveRef.current = true;
+      setDirty(false);
       navigate(`/products/${product.id}`);
     } catch (error) {
       if (error instanceof InsufficientStockError) {
@@ -276,12 +328,21 @@ export function StockOpPage() {
               {product.code}
             </p>
           </div>
-          <Button variant="secondary" size="sm" onClick={() => setScanOpen(true)}>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => setScanOpen(true)}>
             <ScanLine className="size-4" />
             {fa.scan.button}
           </Button>
           {!presetProductId ? (
-            <Button variant="ghost" size="sm" onClick={() => setProductId('')}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                if (busy) return;
+                setProductId('');
+                setDirty(true);
+              }}
+            >
               {fa.actions.clear}
             </Button>
           ) : null}
@@ -294,12 +355,17 @@ export function StockOpPage() {
               <Input
                 autoFocus
                 value={term}
-                onChange={(event) => setTerm(event.target.value)}
+                disabled={busy}
+                onChange={(event) => {
+                  if (busy) return;
+                  setTerm(event.target.value);
+                  setDirty(true);
+                }}
                 placeholder={fa.stock.pickProduct}
                 className="ps-10"
               />
             </div>
-            <Button variant="secondary" onClick={() => setScanOpen(true)}>
+            <Button variant="secondary" disabled={busy} onClick={() => setScanOpen(true)}>
               <ScanLine className="size-5" />
               {fa.scan.button}
             </Button>
@@ -313,9 +379,12 @@ export function StockOpPage() {
                 <li key={item.id}>
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => {
+                      if (busy) return;
                       setProductId(item.id);
                       setTerm('');
+                      setDirty(true);
                     }}
                     className="flex min-h-16 w-full items-center gap-3 border-b border-line px-3 text-start last:border-b-0"
                   >
@@ -341,7 +410,12 @@ export function StockOpPage() {
         <Select
           id="location"
           value={locationId}
-          onValueChange={setLocationId}
+          disabled={busy}
+          onValueChange={(value) => {
+            if (busy) return;
+            setLocationId(value);
+            setDirty(true);
+          }}
           options={locations.map((l) => ({ value: l.id, label: l.name }))}
         />
         {op !== 'transfer' && currentQty != null ? (
@@ -357,7 +431,12 @@ export function StockOpPage() {
           <Select
             id="toLocation"
             value={toLocationId}
-            onValueChange={setToLocationId}
+            disabled={busy}
+            onValueChange={(value) => {
+              if (busy) return;
+              setToLocationId(value);
+              setDirty(true);
+            }}
             options={locations.map((l) => ({ value: l.id, label: l.name }))}
           />
         </div>
@@ -370,7 +449,12 @@ export function StockOpPage() {
             id="targetQty"
             inputMode="numeric"
             value={targetQty}
-            onChange={(event) => setTargetQty(event.target.value)}
+            disabled={busy}
+            onChange={(event) => {
+              if (busy) return;
+              setTargetQty(event.target.value);
+              setDirty(true);
+            }}
             placeholder="۰"
           />
           <p className="mt-2 text-[0.8rem] text-crate">{fa.stock.adjustHelp}</p>
@@ -380,16 +464,33 @@ export function StockOpPage() {
           <CartonInput
             key={product?.id ?? 'none'}
             value={qty}
-            onChange={setQty}
+            disabled={busy}
+            onChange={(value) => {
+              setQty(value);
+              setDirty(true);
+            }}
             packSize={product?.packSize ?? 1}
-            onPerCartonChange={setEntryPackSize}
+            onPerCartonChange={(size) => {
+              setEntryPackSize(size);
+              setDirty(true);
+            }}
           />
         </div>
       )}
 
       <div className="mb-6">
         <Label htmlFor="note">{fa.stock.reason}</Label>
-        <Textarea id="note" value={note} onChange={(event) => setNote(event.target.value)} className="min-h-16" />
+        <Textarea
+          id="note"
+          value={note}
+          disabled={busy}
+          onChange={(event) => {
+            if (busy) return;
+            setNote(event.target.value);
+            setDirty(true);
+          }}
+          className="min-h-16"
+        />
       </div>
 
       <div className="flex gap-2">
@@ -400,7 +501,7 @@ export function StockOpPage() {
         >
           {OP_TITLES[op] ?? fa.stock.receive}
         </Button>
-        <Button variant="secondary" onClick={() => navigate(-1)}>
+        <Button variant="secondary" disabled={busy} onClick={() => navigate(-1)}>
           {fa.actions.cancel}
         </Button>
       </div>

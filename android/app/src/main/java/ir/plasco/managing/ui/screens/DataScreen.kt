@@ -20,10 +20,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,11 +37,12 @@ import ir.plasco.managing.data.BackupCryptoException
 import ir.plasco.managing.data.BackupInvalidException
 import ir.plasco.managing.data.MAX_BACKUP_FILE_BYTES
 import ir.plasco.managing.data.RestoreMode
-import ir.plasco.managing.data.RestoreSummary
 import ir.plasco.managing.domain.formatJalali
 import ir.plasco.managing.domain.formatNumber
+import ir.plasco.managing.ui.BindScreenGuard
 import ir.plasco.managing.ui.Fa
 import ir.plasco.managing.ui.LocalAppContainer
+import ir.plasco.managing.ui.LocalScreenGuard
 import ir.plasco.managing.ui.LocalShowMessage
 import ir.plasco.managing.ui.components.Panel
 import ir.plasco.managing.ui.components.ScreenHeader
@@ -52,48 +54,115 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private data class PendingRestore(val file: File, val info: RestoreSummary, val password: String?)
+private data class PendingFile(
+    val file: File,
+    val products: Int,
+    val photos: Int,
+    val movements: Int,
+)
 
 @Composable
 fun DataScreen(onBack: () -> Unit) {
     val container = LocalAppContainer.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val showMessage = LocalShowMessage.current
+    val leaveGuard = LocalScreenGuard.current
     val settings by container.hub.settings.collectAsStateWithLifecycle()
     val products by container.hub.products.collectAsStateWithLifecycle()
     val movementCount by container.hub.movementCount.collectAsStateWithLifecycle()
     val photoStamps by container.hub.photoStamps.collectAsStateWithLifecycle()
+    val ops by container.dataOps.state.collectAsStateWithLifecycle()
+    val busy = ops.busy
 
-    var backupPassword by remember { mutableStateOf("") }
-    var pending by remember { mutableStateOf<PendingRestore?>(null) }
-    // Encrypted file waiting for its password. It stays on disk until the user
-    // either restores or cancels, so a typo does not force re-picking the file.
-    var lockedFile by remember { mutableStateOf<File?>(null) }
-    var restorePassword by remember { mutableStateOf("") }
-    var passwordError by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var lastResult by remember { mutableStateOf<String?>(null) }
+    // ورودی‌های متنیِ دیالوگ‌ها مال همین ترکیب‌اند؛ وضعیت کارها و دیالوگ‌های
+    // بازیابی در `DataOps` بیرون از ترکیب است تا چرخش/بازسازی صفحه وسط عملیات
+    // آن را از دست ندهد. فایل انتخاب‌شده هم در cacheDir می‌ماند.
+    var backupPassword by rememberSaveable { mutableStateOf("") }
+    var restorePassword by rememberSaveable { mutableStateOf("") }
 
-    suspend fun inspect(file: File, password: String?) {
-        busy = true
+    fun clearPending(deleteFile: Boolean = true) {
+        if (deleteFile) {
+            container.dataOps.state.value.pendingPath?.let { path -> runCatching { File(path).delete() } }
+        }
+        container.dataOps.update {
+            it.copy(
+                pendingPath = null,
+                pendingPassword = null,
+                pendingProducts = 0,
+                pendingPhotos = 0,
+                pendingMovements = 0,
+            )
+        }
+    }
+
+    fun clearLocked(deleteFile: Boolean = true) {
+        if (deleteFile) {
+            container.dataOps.state.value.lockedPath?.let { path -> runCatching { File(path).delete() } }
+        }
+        container.dataOps.update { it.copy(lockedPath = null, passwordError = null) }
+        restorePassword = ""
+    }
+
+    // Orphaned restore copies from a killed process (or an abandoned dialog)
+    // used to pile up in cacheDir forever. Keep only the files the pending/locked
+    // dialogs still point at and files an in-flight operation is using, then
+    // drop dangling references. The directory is listed first, then the live set
+    // is read, so a temp file created by a new operation after the listing is
+    // never a deletion candidate.
+    LaunchedEffect(Unit) {
+        val candidates = withContext(Dispatchers.IO) {
+            context.cacheDir.listFiles { file ->
+                file.isFile && file.name.startsWith("plasco-restore-") && file.name.endsWith(".zip")
+            }?.toList().orEmpty()
+        }
+        val stateNow = container.dataOps.state.value
+        val keep = buildSet {
+            stateNow.pendingPath?.let(::add)
+            stateNow.lockedPath?.let(::add)
+            addAll(container.dataOps.activeTempPaths)
+        }
+        val stale = candidates.filter { it.absolutePath !in keep }
+        if (stale.isNotEmpty()) {
+            withContext(Dispatchers.IO) { stale.forEach { file -> file.delete() } }
+        }
+        val pending = stateNow.pendingPath
+        if (pending != null && !File(pending).isFile) clearPending(deleteFile = false)
+        val locked = stateNow.lockedPath
+        if (locked != null && !File(locked).isFile) clearLocked(deleteFile = false)
+    }
+
+    val setBusy: (Boolean) -> Unit = { value -> container.dataOps.update { it.copy(busy = value) } }
+
+    suspend fun inspect(file: File, password: String?, keepOnError: Boolean) {
+        setBusy(true)
         try {
             val info = container.backup.inspect(file, password)
-            pending = PendingRestore(file, info, password)
-            lockedFile = null
+            container.dataOps.update {
+                it.copy(
+                    pendingPath = file.absolutePath,
+                    pendingProducts = info.products,
+                    pendingPhotos = info.photos,
+                    pendingMovements = info.movements,
+                    pendingPassword = password,
+                    lockedPath = null,
+                    passwordError = null,
+                )
+            }
             restorePassword = ""
-            passwordError = null
         } catch (error: Throwable) {
             val text = restoreErrorText(error)
-            if (lockedFile != null) {
+            if (keepOnError) {
                 // Keep the picked file; the user can retype the password.
-                passwordError = text
+                container.dataOps.update { it.copy(passwordError = text) }
             } else {
-                file.delete()
+                runCatching { file.delete() }
                 showMessage(text)
             }
         } finally {
-            busy = false
+            // Either it became pendingPath/lockedPath (kept through those) or
+            // it was deleted; it is no longer an in-flight temp in any case.
+            container.dataOps.activeTempPaths.remove(file.absolutePath)
+            setBusy(false)
         }
     }
 
@@ -101,10 +170,13 @@ fun DataScreen(onBack: () -> Unit) {
         ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        busy = true
-        scope.launch {
+        val password = backupPassword.trim().ifEmpty { null }
+        setBusy(true)
+        // App scope: once the user confirmed the destination, leaving or
+        // recreating the screen must not cancel the export mid-write and leave
+        // a half-written document behind.
+        container.appScope.launch {
             try {
-                val password = backupPassword.trim().ifEmpty { null }
                 val summary = withContext(Dispatchers.IO) {
                     val stream = context.contentResolver.openOutputStream(uri)
                         ?: throw IllegalStateException(Fa.backup.fileFailed)
@@ -112,17 +184,22 @@ fun DataScreen(onBack: () -> Unit) {
                 }
                 // فقط وقتی فایل واقعاً بسته شد، تاریخ بکاپ تازه می‌شود.
                 container.settings.update { it.copy(lastBackupAt = System.currentTimeMillis()) }
-                lastResult = "${Fa.backup.created} — ${formatNumber(summary.products)} کالا، " +
-                    "${formatNumber(summary.photos)} عکس، ${formatNumber(summary.movements)} حرکت، " +
-                    "${formatNumber(summary.bytes / 1024)} کیلوبایت" +
+                val resultText = "${Fa.backup.created} — " + Fa.backup.createdSummary
+                    .replace("{products}", formatNumber(summary.products))
+                    .replace("{photos}", formatNumber(summary.photos))
+                    .replace("{movements}", formatNumber(summary.movements))
+                    .replace("{kb}", formatNumber(summary.bytes / 1024)) +
                     if (password != null) " · ${Fa.backup.encryptedSummary}" else ""
+                container.dataOps.update { it.copy(lastResult = resultText) }
                 showMessage(Fa.backup.created)
             } catch (error: Throwable) {
                 // A half-written document must not look like a usable backup.
-                runCatching { context.contentResolver.delete(uri, null, null) }
+                withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                }
                 showMessage(restoreErrorText(error))
             } finally {
-                busy = false
+                setBusy(false)
             }
         }
     }
@@ -131,86 +208,106 @@ fun DataScreen(onBack: () -> Unit) {
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        busy = true
-        scope.launch {
+        setBusy(true)
+        container.appScope.launch {
             var temp: File? = null
             try {
                 // SAF تنها یک‌بار قابل خواندن است؛ برای دو پاس (JSON و عکس‌ها)
                 // یک کپی موقت در حافظهٔ کش می‌سازیم، نه در RAM.
-                temp = withContext(Dispatchers.IO) {
-                    val file = File.createTempFile("plasco-restore-", ".zip", context.cacheDir)
-                    try {
-                        // اندازهٔ اعلام‌شده را همان اول رد می‌کنیم؛ اگر نامعلوم بود،
-                        // حین کپی هم سقف را نگه می‌داریم تا فایل غول‌آسا کش را پر نکند.
-                        // An encrypted envelope is a few tags larger than the ZIP,
-                        // the same 1 MiB allowance the web uses.
-                        val maxFile = MAX_BACKUP_FILE_BYTES + 1024 * 1024
-                        val declared = context.contentResolver.query(
-                            uri,
-                            arrayOf(OpenableColumns.SIZE),
-                            null,
-                            null,
-                            null,
-                        )?.use { cursor ->
-                            if (cursor.moveToFirst()) cursor.getLong(0) else null
-                        }
-                        if (declared != null && declared > maxFile) {
-                            throw BackupInvalidException("file-too-large")
-                        }
-                        val stream = context.contentResolver.openInputStream(uri)
-                            ?: throw IllegalStateException(Fa.backup.fileFailed)
-                        stream.use { input ->
-                            file.outputStream().use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                var total = 0L
-                                while (true) {
-                                    val read = input.read(buffer)
-                                    if (read < 0) break
-                                    total += read
-                                    if (total > maxFile) {
-                                        throw BackupInvalidException("file-too-large")
-                                    }
-                                    output.write(buffer, 0, read)
+                val copied = withContext(Dispatchers.IO) {
+                    File.createTempFile("plasco-restore-", ".zip", context.cacheDir)
+                }
+                temp = copied
+                container.dataOps.activeTempPaths.add(copied.absolutePath)
+                withContext(Dispatchers.IO) {
+                    // اندازهٔ اعلام‌شده را همان اول رد می‌کنیم؛ اگر نامعلوم بود،
+                    // حین کپی هم سقف را نگه می‌داریم تا فایل غول‌آسا کش را پر نکند.
+                    // An encrypted envelope is a few tags larger than the ZIP,
+                    // the same 1 MiB allowance the web uses.
+                    val maxFile = MAX_BACKUP_FILE_BYTES + 1024 * 1024
+                    val declared = context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getLong(0) else null
+                    }
+                    if (declared != null && declared > maxFile) {
+                        throw BackupInvalidException("file-too-large")
+                    }
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException(Fa.backup.fileFailed)
+                    stream.use { input ->
+                        copied.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                total += read
+                                if (total > maxFile) {
+                                    throw BackupInvalidException("file-too-large")
                                 }
+                                output.write(buffer, 0, read)
                             }
                         }
-                        file
-                    } catch (error: Throwable) {
-                        file.delete()
-                        throw error
                     }
                 }
-                val copied = temp
                 if (BackupCrypto.isEncrypted(copied)) {
-                    lockedFile = copied
+                    container.dataOps.update {
+                        it.copy(lockedPath = copied.absolutePath, passwordError = null)
+                    }
+                    container.dataOps.activeTempPaths.remove(copied.absolutePath)
                     restorePassword = ""
-                    passwordError = null
                 } else {
-                    inspect(copied, null)
+                    inspect(copied, null, keepOnError = false)
                 }
             } catch (error: Throwable) {
-                temp?.delete()
+                temp?.let { file ->
+                    withContext(Dispatchers.IO) { file.delete() }
+                    container.dataOps.activeTempPaths.remove(file.absolutePath)
+                }
                 showMessage(restoreErrorText(error))
             } finally {
-                busy = false
+                temp?.let { file -> container.dataOps.activeTempPaths.remove(file.absolutePath) }
+                setBusy(false)
             }
         }
     }
 
     val doRestore: (RestoreMode) -> Unit = { mode ->
-        val file = pending
-        pending = null
-        if (file != null) {
-            busy = true
-            scope.launch {
+        val stateNow = container.dataOps.state.value
+        val path = stateNow.pendingPath
+        if (path != null) {
+            val file = File(path)
+            val password = stateNow.pendingPassword
+            // Dialog closes right away; the file is deleted only in `finally`
+            // after the restore has finished reading it. While the work runs the
+            // path stays in `activeTempPaths` so rotation/orphan cleanup skips it.
+            container.dataOps.activeTempPaths.add(path)
+            container.dataOps.update {
+                it.copy(
+                    busy = true,
+                    pendingPath = null,
+                    pendingPassword = null,
+                    pendingProducts = 0,
+                    pendingPhotos = 0,
+                    pendingMovements = 0,
+                )
+            }
+            container.appScope.launch {
                 try {
-                    val result = container.backup.restore(file.file, mode, file.password)
+                    val result = container.backup.restore(file, mode, password)
                     // A restored file can carry a different PIN (replace) or the
                     // same one (merge); never keep a session unlocked across it.
                     container.costLock.lock()
                     val base = if (mode == RestoreMode.Replace) Fa.backup.restored else Fa.backup.restoredMerge
-                    lastResult = "$base — ${formatNumber(result.products)} کالا، " +
-                        "${formatNumber(result.photos)} عکس، ${formatNumber(result.movements)} حرکت" +
+                    val resultText = "$base — " + Fa.backup.restoredSummary
+                        .replace("{products}", formatNumber(result.products))
+                        .replace("{photos}", formatNumber(result.photos))
+                        .replace("{movements}", formatNumber(result.movements)) +
                         if (result.renumbered > 0) {
                             " · " + Fa.backup.renumbered.replace("{count}", formatNumber(result.renumbered))
                         } else {
@@ -222,21 +319,23 @@ fun DataScreen(onBack: () -> Unit) {
                         } else {
                             ""
                         }
+                    container.dataOps.update { it.copy(lastResult = resultText) }
                     showMessage(base)
                 } catch (error: Throwable) {
                     showMessage(restoreErrorText(error))
                 } finally {
-                    file.file.delete()
-                    busy = false
+                    withContext(Dispatchers.IO) { file.delete() }
+                    container.dataOps.activeTempPaths.remove(path)
+                    setBusy(false)
                 }
             }
         }
     }
 
-    // A backup/restore/import runs in this screen's coroutine scope; leaving
-    // the screen cancels it and can drop an in-flight export. Block both back
-    // paths until the operation finishes (the buttons are already disabled).
+    // A backup/restore/import must not be cancelled by leaving the screen or by
+    // system back; the buttons are disabled and the shell guard blocks tabs.
     BackHandler(enabled = busy) { }
+    BindScreenGuard(guard = leaveGuard, busy = busy)
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item { ScreenHeader(title = Fa.backup.title, onBack = { if (!busy) onBack() }) }
@@ -250,8 +349,10 @@ fun DataScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    "${formatNumber(products.size)} کالا · ${formatNumber(photoStamps.size)} عکس · " +
-                        "${formatNumber(movementCount)} حرکت",
+                    Fa.backup.localStats
+                        .replace("{products}", formatNumber(products.size))
+                        .replace("{photos}", formatNumber(photoStamps.size))
+                        .replace("{movements}", formatNumber(movementCount)),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -261,6 +362,7 @@ fun DataScreen(onBack: () -> Unit) {
                     onValueChange = { backupPassword = it },
                     label = { Text(Fa.backup.passwordLabel) },
                     supportingText = { Text(Fa.backup.passwordHint) },
+                    enabled = !busy,
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -280,7 +382,7 @@ fun DataScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text(Fa.backup.working, style = MaterialTheme.typography.labelMedium)
                 }
-                lastResult?.let { text ->
+                ops.lastResult?.let { text ->
                     Spacer(Modifier.height(8.dp))
                     Text(text, style = MaterialTheme.typography.labelMedium)
                 }
@@ -298,56 +400,59 @@ fun DataScreen(onBack: () -> Unit) {
         }
     }
 
-    val file = pending
-    if (file != null) {
+    val pending = ops.pendingPath?.let { path ->
+        PendingFile(File(path), ops.pendingProducts, ops.pendingPhotos, ops.pendingMovements)
+    }
+    if (pending != null) {
         AlertDialog(
-            onDismissRequest = {
-                pending?.file?.delete()
-                pending = null
-            },
+            onDismissRequest = { clearPending() },
             title = { Text(Fa.backup.restoreTitle) },
             text = {
                 Text(
                     Fa.backup.contents
-                        .replace("{products}", formatNumber(file.info.products))
-                        .replace("{photos}", formatNumber(file.info.photos))
-                        .replace("{movements}", formatNumber(file.info.movements)) +
+                        .replace("{products}", formatNumber(pending.products))
+                        .replace("{photos}", formatNumber(pending.photos))
+                        .replace("{movements}", formatNumber(pending.movements)) +
                         "\n\n" + Fa.backup.restoreBody,
                 )
             },
             confirmButton = {
-                TextButton(onClick = { doRestore(RestoreMode.Replace) }) { Text(Fa.backup.replace) }
+                TextButton(
+                    enabled = !busy,
+                    onClick = { doRestore(RestoreMode.Replace) },
+                ) { Text(Fa.backup.replace) }
             },
             dismissButton = {
-                TextButton(onClick = { doRestore(RestoreMode.Merge) }) { Text(Fa.backup.merge) }
+                TextButton(
+                    enabled = !busy,
+                    onClick = { doRestore(RestoreMode.Merge) },
+                ) { Text(Fa.backup.merge) }
             },
         )
     }
 
-    val locked = lockedFile
+    val locked = ops.lockedPath?.let(::File)
     if (locked != null) {
         AlertDialog(
-            onDismissRequest = {
-                lockedFile?.delete()
-                lockedFile = null
-                restorePassword = ""
-                passwordError = null
-            },
+            onDismissRequest = { if (!busy) clearLocked() },
             title = { Text(Fa.backup.restorePassword) },
             text = {
                 Column {
                     OutlinedTextField(
                         value = restorePassword,
                         onValueChange = {
-                            restorePassword = it
-                            passwordError = null
+                            if (!busy) {
+                                restorePassword = it
+                                container.dataOps.update { state -> state.copy(passwordError = null) }
+                            }
                         },
                         label = { Text(Fa.backup.restorePassword) },
+                        enabled = !busy,
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     )
-                    passwordError?.let {
+                    ops.passwordError?.let {
                         Spacer(Modifier.height(8.dp))
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -356,18 +461,18 @@ fun DataScreen(onBack: () -> Unit) {
             confirmButton = {
                 TextButton(
                     enabled = !busy && restorePassword.isNotEmpty(),
-                    onClick = { scope.launch { inspect(locked, restorePassword) } },
+                    onClick = {
+                        if (container.dataOps.state.value.busy) return@TextButton
+                        val entered = restorePassword
+                        val target = File(container.dataOps.state.value.lockedPath ?: return@TextButton)
+                        container.appScope.launch { inspect(target, entered, keepOnError = true) }
+                    },
                 ) { Text(Fa.common.save) }
             },
             dismissButton = {
                 TextButton(
                     enabled = !busy,
-                    onClick = {
-                        lockedFile?.delete()
-                        lockedFile = null
-                        restorePassword = ""
-                        passwordError = null
-                    },
+                    onClick = { clearLocked() },
                 ) { Text(Fa.common.cancel) }
             },
         )

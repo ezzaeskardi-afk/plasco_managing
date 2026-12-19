@@ -18,6 +18,7 @@ export interface CartonInputProps {
   onPerCartonChange?: (size: number) => void;
   idPrefix?: string;
   steppers?: boolean;
+  disabled?: boolean;
 }
 
 /**
@@ -32,6 +33,7 @@ export function CartonInput({
   onPerCartonChange,
   idPrefix = 'qty',
   steppers = true,
+  disabled = false,
 }: CartonInputProps) {
   const [cartons, setCartons] = useState('');
   const [perCarton, setPerCarton] = useState(packSize > 1 ? String(packSize) : '');
@@ -69,6 +71,7 @@ export function CartonInput({
   }, [value, perCarton]);
 
   const bump = (delta: number) => {
+    if (disabled) return;
     const next = Math.max(0, value + delta);
     const size = parseIntegerInput(perCarton);
     if (size != null && size >= 2) {
@@ -94,6 +97,7 @@ export function CartonInput({
             inputMode="numeric"
             value={cartons}
             placeholder="۰"
+            disabled={disabled}
             onChange={(event) => emit(event.target.value, perCarton, pieces)}
           />
         </div>
@@ -104,6 +108,7 @@ export function CartonInput({
             inputMode="numeric"
             value={perCarton}
             placeholder={packSize > 1 ? toPersianDigits(String(packSize)) : '۰'}
+            disabled={disabled}
             onChange={(event) => {
               const raw = event.target.value;
               emit(cartons, raw, pieces);
@@ -119,6 +124,7 @@ export function CartonInput({
             inputMode="numeric"
             value={pieces}
             placeholder="۰"
+            disabled={disabled}
             onChange={(event) => emit(cartons, perCarton, event.target.value)}
           />
         </div>
@@ -136,17 +142,17 @@ export function CartonInput({
         </p>
         {steppers ? (
           <div className="flex items-center gap-2">
-            <StepButton label={fa.stock.pieces} onClick={() => bump(-10)}>
+            <StepButton label={fa.stock.pieces} disabled={disabled} onClick={() => bump(-10)}>
               <Minus className="size-4" />
               <span className="tnum">۱۰</span>
             </StepButton>
-            <StepButton label={fa.stock.pieces} onClick={() => bump(-1)}>
+            <StepButton label={fa.stock.pieces} disabled={disabled} onClick={() => bump(-1)}>
               <Minus className="size-4" />
             </StepButton>
-            <StepButton label={fa.stock.pieces} onClick={() => bump(1)}>
+            <StepButton label={fa.stock.pieces} disabled={disabled} onClick={() => bump(1)}>
               <Plus className="size-4" />
             </StepButton>
-            <StepButton label={fa.stock.pieces} onClick={() => bump(10)}>
+            <StepButton label={fa.stock.pieces} disabled={disabled} onClick={() => bump(10)}>
               <Plus className="size-4" />
               <span className="tnum">۱۰</span>
             </StepButton>

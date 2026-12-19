@@ -4,12 +4,21 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import ir.plasco.managing.model.Settings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** تنظیمات یک ردیف دارد (id = 1)؛ همان کلید/مقدار نسخهٔ وب، این بار ستون‌بندی‌شده. */
 class SettingsRepo(private val helper: PlascoDb, private val hub: DataHub) {
 
-    suspend fun update(transform: (Settings) -> Settings): Settings {
+    /**
+     * همهٔ نوشتن‌ها پشت یک صف‌اند تا ترتیب ذخیرهٔ خودکارِ فیلدها (مثلاً اسم
+     * مغازه و واحد پول) و خواندن دوبارهٔ ردیف با هم قاطی نشود؛ اگر صفحهٔ قبلی
+     * هنوز نوشتنی در راه دارد، نوشتن صفحهٔ تازه بعد از آن می‌نشیند.
+     */
+    private val mutex = Mutex()
+
+    suspend fun update(transform: (Settings) -> Settings): Settings = mutex.withLock {
         inTransaction { db ->
             // Read inside the transaction so two screens saving at the same time
             // cannot overwrite each other with a stale copy of the whole row.
@@ -36,7 +45,7 @@ class SettingsRepo(private val helper: PlascoDb, private val hub: DataHub) {
             )
         }
         hub.reloadSettings()
-        return hub.settings.value
+        hub.settings.value
     }
 
     private suspend fun <T> inTransaction(block: (SQLiteDatabase) -> T): T = withContext(Dispatchers.IO) {

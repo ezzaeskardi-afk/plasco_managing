@@ -14,11 +14,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.plasco.managing.domain.displayProductName
+import ir.plasco.managing.domain.formatNumber
 import ir.plasco.managing.model.ID
 import ir.plasco.managing.ui.Fa
 import ir.plasco.managing.ui.LocalAppContainer
@@ -32,7 +32,6 @@ import kotlinx.coroutines.launch
 fun MovementsScreen(onNewMovement: () -> Unit, onOpenProduct: (ID) -> Unit) {
     val container = LocalAppContainer.current
     val showMessage = LocalShowMessage.current
-    val scope = rememberCoroutineScope()
     val movements by container.hub.movements.collectAsStateWithLifecycle()
     val products by container.hub.products.collectAsStateWithLifecycle()
     val locations by container.hub.locations.collectAsStateWithLifecycle()
@@ -46,7 +45,7 @@ fun MovementsScreen(onNewMovement: () -> Unit, onOpenProduct: (ID) -> Unit) {
         item {
             ScreenHeader(
                 title = Fa.movements.title,
-                subtitle = "${movements.size} حرکت آخر",
+                subtitle = Fa.movements.recentCount.replace("{count}", formatNumber(movements.size)),
                 action = { Button(onClick = onNewMovement) { Text(Fa.movements.newMovement) } },
             )
         }
@@ -80,7 +79,7 @@ fun MovementsScreen(onNewMovement: () -> Unit, onOpenProduct: (ID) -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = {
-                        scope.launch {
+                        container.appScope.launch {
                             container.stock.rebuildLevels()
                             showMessage(Fa.movements.rebuilt)
                         }

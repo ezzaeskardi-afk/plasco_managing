@@ -7,14 +7,26 @@ import ir.plasco.managing.model.Brand
 import ir.plasco.managing.model.Category
 import ir.plasco.managing.model.ID
 import ir.plasco.managing.model.Location
+import ir.plasco.managing.model.StockTakeStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** مکان هنوز موجودی دارد؛ مثل نسخهٔ وب تا خالی نشود پنهان نمی‌شود. */
 class LocationHasStockException(val qty: Long) : Exception("LocationHasStock")
 
+/** مکان یک شمارش نیمه‌کاره (برگردانده‌شده) دارد که باید اول ثبت یا دور بیندازد. */
+class LocationHasStockTakeException : Exception("LocationHasStockTake")
+
+/** برای همین مکان شمارش ذخیره‌نشده (پیش‌نویس) روی گوشی هست. */
+class LocationHasDraftException : Exception("LocationHasDraft")
+
 /** برندها، دسته‌ها و مکان‌ها — همان سه فهرست سادهٔ نسخهٔ وب. */
-class LabelRepo(private val helper: PlascoDb, private val hub: DataHub) {
+class LabelRepo(
+    private val helper: PlascoDb,
+    private val hub: DataHub,
+    /** پیش‌نویس انبارگردانی در SharedPreferences است، نه دیتابیس؛ از بیرون پرسیده می‌شود. */
+    private val hasPendingDraft: (ID) -> Boolean = { false },
+) {
 
     suspend fun addBrand(name: String, phone: String? = null, repName: String? = null): Brand {
         val now = System.currentTimeMillis()
@@ -89,15 +101,23 @@ class LabelRepo(private val helper: PlascoDb, private val hub: DataHub) {
     /**
      * مکانِ هنوز دارای موجودی پنهان نمی‌شود (همان `LocationHasStockError` وب):
      * وگرنه عدد از جمع‌ها بیرون می‌افتد و قفسه از همهٔ فهرست‌ها ناپدید می‌شود.
-     * بررسی و حذف در یک تراکنش انجام می‌شود.
+     * مکانِ دارای شمارش نیمه‌کاره یا پیش‌نویس ذخیره‌نشده هم حذف نمی‌شود تا کار
+     * انبارگردانی بی‌صدا از بین نرود و `StockTakeScreen` مجبور به پاک‌کردن
+     * شمارش‌ها نشود. بررسی و حذف در یک تراکنش انجام می‌شود.
      */
     suspend fun removeLocation(id: ID) {
+        if (hasPendingDraft(id)) throw LocationHasDraftException()
         inTransaction { db ->
             val held = db.rawQuery(
                 "SELECT COALESCE(SUM(ABS(qty)), 0) FROM stockLevels WHERE locationId = ?",
                 arrayOf(id),
             ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
             if (held > 0L) throw LocationHasStockException(held)
+            val openTakes = db.rawQuery(
+                "SELECT COUNT(*) FROM stockTakes WHERE locationId = ? AND status = ? AND deletedAt IS NULL",
+                arrayOf(id, StockTakeStatus.Open.wire),
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+            if (openTakes > 0L) throw LocationHasStockTakeException()
             val now = System.currentTimeMillis()
             db.update(
                 "locations",

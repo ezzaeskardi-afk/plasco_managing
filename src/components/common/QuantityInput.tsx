@@ -103,17 +103,20 @@ export function StepButton({
   onClick,
   children,
   label,
+  disabled = false,
 }: {
   onClick: () => void;
   children: ReactNode;
   label: string;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       aria-label={label}
-      className="flex h-11 min-w-11 items-center justify-center gap-0.5 rounded-input border border-line bg-paper px-2 text-ink"
+      className="flex h-11 min-w-11 items-center justify-center gap-0.5 rounded-input border border-line bg-paper px-2 text-ink disabled:opacity-50"
     >
       {children}
     </button>

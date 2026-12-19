@@ -16,10 +16,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,17 +53,50 @@ private data class PendingRemove(val kind: LabelKind, val id: ID, val name: Stri
 fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
     val container = LocalAppContainer.current
     val showMessage = LocalShowMessage.current
-    val scope = rememberCoroutineScope()
     val settings by container.hub.settings.collectAsStateWithLifecycle()
     val brands by container.hub.brands.collectAsStateWithLifecycle()
     val categories by container.hub.categories.collectAsStateWithLifecycle()
     val locations by container.hub.locations.collectAsStateWithLifecycle()
 
-    var shopName by remember(settings.shopName) { mutableStateOf(settings.shopName) }
-    var currency by remember(settings.currencyLabel) { mutableStateOf(settings.currencyLabel) }
-    var newBrand by remember { mutableStateOf("") }
-    var newCategory by remember { mutableStateOf("") }
-    var newLocation by remember { mutableStateOf("") }
+    // اسم فروشگاه و واحد پول مثل نسخهٔ وب با هر تغییر خودکار ذخیره می‌شوند؛
+    // دکمهٔ «ذخیره»ی جدا فقط همین دو فیلد داشت و حالا لازم نیست. ترتیب
+    // نوشتن‌ها را خود `SettingsRepo` با صف نگه می‌دارد؛ این شمارنده فقط می‌گوید
+    // نوشتنی از همین صفحه در راه است تا پاسخ دیررس دیتابیس وسط تایپ چیزی را
+    // که کاربر نوشته برنگرداند.
+    var shopName by remember { mutableStateOf(settings.shopName) }
+    var currency by remember { mutableStateOf(settings.currencyLabel) }
+    @Suppress("AutoboxingStateCreation")
+    var pendingShopWrites by remember { mutableStateOf(0) }
+    // مقدار تازهٔ بازیابی/تغییر بیرونی وقتی نوشتنی در راه نیست در فرم می‌آید؛
+    // وسط تایپ، پاسخ دیررسِ دیتابیس نباید چیزی را که کاربر نوشته برگرداند.
+    // کلید افکت فقط خودِ مقدارهای ذخیره‌شده است، نه شمارندهٔ نوشتن‌ها: با صفر
+    // شدن شمارنده، مقدار قدیمیِ هنوز جمع‌نشده نباید یک فریم متن تایپ‌شده را
+    // برگرداند؛ وقتی مقدار تازه برسد، همین افکت با آن اجرا می‌شود.
+    LaunchedEffect(settings.shopName, settings.currencyLabel) {
+        if (pendingShopWrites == 0) {
+            if (settings.shopName != shopName) shopName = settings.shopName
+            if (settings.currencyLabel != currency) currency = settings.currencyLabel
+        }
+    }
+    fun persistShop(name: String, label: String) {
+        pendingShopWrites += 1
+        container.appScope.launch {
+            try {
+                container.settings.update { current ->
+                    current.copy(shopName = name, currencyLabel = label)
+                }
+            } catch (error: Throwable) {
+                showMessage(messageFor(error))
+            } finally {
+                pendingShopWrites -= 1
+            }
+        }
+    }
+
+    // تایپ نیمه‌کارهٔ برچسب تازه هم با از بین رفتن ترکیب می‌ماند.
+    var newBrand by rememberSaveable { mutableStateOf("") }
+    var newCategory by rememberSaveable { mutableStateOf("") }
+    var newLocation by rememberSaveable { mutableStateOf("") }
     var pendingRemove by remember { mutableStateOf<PendingRemove?>(null) }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -71,9 +105,23 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
         item { SectionTitle(Fa.more.settings, Modifier.padding(horizontal = 12.dp)) }
         item {
             Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
-                TextField(Fa.more.shopName, shopName, { shopName = it })
+                TextField(
+                    Fa.more.shopName,
+                    shopName,
+                    {
+                        shopName = it
+                        persistShop(it, currency)
+                    },
+                )
                 Spacer(Modifier.height(8.dp))
-                TextField(Fa.more.currencyLabel, currency, { currency = it })
+                TextField(
+                    Fa.more.currencyLabel,
+                    currency,
+                    {
+                        currency = it
+                        persistShop(shopName, it)
+                    },
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(Fa.more.theme, style = MaterialTheme.typography.labelMedium)
                 ChipRow(
@@ -84,9 +132,13 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                     ),
                     selected = settings.theme.wire,
                     onSelect = { wire ->
-                        scope.launch {
-                            container.settings.update { current ->
-                                current.copy(theme = ThemeMode.entries.first { it.wire == wire })
+                        container.appScope.launch {
+                            try {
+                                container.settings.update { current ->
+                                    current.copy(theme = ThemeMode.entries.first { it.wire == wire })
+                                }
+                            } catch (error: Throwable) {
+                                showMessage(messageFor(error))
                             }
                         }
                     },
@@ -97,27 +149,21 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                     options = listOf("1.0" to Fa.more.scaleNormal, "1.15" to Fa.more.scaleLarge, "1.3" to Fa.more.scaleHuge),
                     selected = settings.textScale.toString(),
                     onSelect = { value ->
-                        scope.launch {
-                            container.settings.update { current -> current.copy(textScale = value.toFloat()) }
+                        container.appScope.launch {
+                            try {
+                                container.settings.update { current -> current.copy(textScale = value.toFloat()) }
+                            } catch (error: Throwable) {
+                                showMessage(messageFor(error))
+                            }
                         }
                     },
                 )
                 Spacer(Modifier.height(12.dp))
                 // قفل قیمت خرید مثل نسخهٔ وب: عددهای پولی خانه «•••» می‌شوند و
                 // فیلد «قیمت خرید» در ویرایش کالا پنهان می‌ماند. فوری ذخیره می‌شود
-                // (مثل رنگ و اندازهٔ متن)؛ دکمهٔ «ذخیره» مال اسم فروشگاه و واحد پول است.
+                // (مثل رنگ و اندازهٔ متن).
                 CostLockPanel(settings)
                 Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = {
-                        scope.launch {
-                            container.settings.update { current ->
-                                current.copy(shopName = shopName.trim(), currencyLabel = currency.trim())
-                            }
-                            showMessage(Fa.more.settingsSaved)
-                        }
-                    },
-                ) { Text(Fa.common.save) }
             }
         }
 
@@ -132,9 +178,13 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                 onAdd = {
                     val name = newBrand.trim()
                     if (name.isEmpty()) return@LabelEditor
-                    scope.launch {
-                        container.labels.addBrand(name)
-                        newBrand = ""
+                    container.appScope.launch {
+                        try {
+                            container.labels.addBrand(name)
+                            newBrand = ""
+                        } catch (error: Throwable) {
+                            showMessage(messageFor(error))
+                        }
                     }
                 },
                 onRemove = { row -> pendingRemove = PendingRemove(LabelKind.Brand, row.id, row.name) },
@@ -151,9 +201,13 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                 onAdd = {
                     val name = newCategory.trim()
                     if (name.isEmpty()) return@LabelEditor
-                    scope.launch {
-                        container.labels.addCategory(name)
-                        newCategory = ""
+                    container.appScope.launch {
+                        try {
+                            container.labels.addCategory(name)
+                            newCategory = ""
+                        } catch (error: Throwable) {
+                            showMessage(messageFor(error))
+                        }
                     }
                 },
                 onRemove = { row -> pendingRemove = PendingRemove(LabelKind.Category, row.id, row.name) },
@@ -170,9 +224,13 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                 onAdd = {
                     val name = newLocation.trim()
                     if (name.isEmpty()) return@LabelEditor
-                    scope.launch {
-                        container.labels.addLocation(name)
-                        newLocation = ""
+                    container.appScope.launch {
+                        try {
+                            container.labels.addLocation(name)
+                            newLocation = ""
+                        } catch (error: Throwable) {
+                            showMessage(messageFor(error))
+                        }
                     }
                 },
                 onRemove = { row -> pendingRemove = PendingRemove(LabelKind.Location, row.id, row.name) },
@@ -226,7 +284,7 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                 TextButton(
                     onClick = {
                         pendingRemove = null
-                        scope.launch {
+                        container.appScope.launch {
                             try {
                                 when (pending.kind) {
                                     LabelKind.Brand -> container.labels.removeBrand(pending.id)
@@ -235,8 +293,8 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                                 }
                                 showMessage(Fa.more.removed)
                             } catch (error: Throwable) {
-                                // مکانِ دارای موجودی حذف نمی‌شود؛ دلیلش با تعداد
-                                // همین‌جا گفته می‌شود (مثل توست نسخهٔ وب).
+                                // مکانِ دارای موجودی/شمارش باز/پیش‌نویس حذف نمی‌شود؛
+                                // دلیلش همین‌جا گفته می‌شود (مثل توست نسخهٔ وب).
                                 showMessage(messageFor(error))
                             }
                         }

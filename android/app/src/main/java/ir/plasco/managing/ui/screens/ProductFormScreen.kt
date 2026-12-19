@@ -19,12 +19,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,19 +33,21 @@ import ir.plasco.managing.data.InsufficientStockException
 import ir.plasco.managing.data.LocationHasStockException
 import ir.plasco.managing.data.NewProduct
 import ir.plasco.managing.domain.OpeningPlace
-import ir.plasco.managing.domain.findProductByBarcode
-import ir.plasco.managing.domain.openingPiecesFor
-import ir.plasco.managing.domain.openingPlaceOf
 import ir.plasco.managing.domain.displayProductName
+import ir.plasco.managing.domain.findProductByBarcode
 import ir.plasco.managing.domain.formatNumber
 import ir.plasco.managing.domain.normalizeBarcode
+import ir.plasco.managing.domain.openingPiecesFor
+import ir.plasco.managing.domain.openingPlaceOf
 import ir.plasco.managing.domain.parseBarcodeList
 import ir.plasco.managing.domain.parseIntegerInput
 import ir.plasco.managing.model.ID
+import ir.plasco.managing.model.StockState
+import ir.plasco.managing.ui.BindScreenGuard
 import ir.plasco.managing.ui.Fa
 import ir.plasco.managing.ui.LocalAppContainer
+import ir.plasco.managing.ui.LocalScreenGuard
 import ir.plasco.managing.ui.LocalShowMessage
-import ir.plasco.managing.ui.LocalUnsavedChangesGuard
 import ir.plasco.managing.ui.components.ChipRow
 import ir.plasco.managing.ui.components.EmptyState
 import ir.plasco.managing.ui.components.NumberField
@@ -58,14 +58,13 @@ import ir.plasco.managing.ui.components.SectionTitle
 import ir.plasco.managing.ui.components.TextField
 import ir.plasco.managing.ui.scan.BarcodeScannerDialog
 import ir.plasco.managing.ui.theme.toneColor
-import ir.plasco.managing.model.StockState
 import kotlinx.coroutines.launch
 
 @Composable
 fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     val container = LocalAppContainer.current
     val showMessage = LocalShowMessage.current
-    val scope = rememberCoroutineScope()
+    val leaveGuard = LocalScreenGuard.current
     val products by container.hub.products.collectAsStateWithLifecycle()
     val brands by container.hub.brands.collectAsStateWithLifecycle()
     val categories by container.hub.categories.collectAsStateWithLifecycle()
@@ -79,9 +78,9 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     val key = existing?.id ?: "new"
 
     // Typed values survive a process kill / low-memory restart, not only a
-    // rotation. The photo bytes deliberately stay in `remember`: a 800 px JPEG
-    // can approach the Binder state limit, and losing an unsaved photo is less
-    // bad than a crash while saving the whole form.
+    // rotation. The pending photo bytes are kept in a cache file keyed to this
+    // draft (`PhotoDraftStore`): an 800 px JPEG should not travel in the saved
+    // instance state Bundle (Binder limit); on entry the file is read back.
     var name by rememberSaveable(key) { mutableStateOf(existing?.name.orEmpty()) }
     var code by rememberSaveable(key) { mutableStateOf(existing?.code.orEmpty()) }
     var buyPrice by rememberSaveable(key) { mutableStateOf(existing?.buyPrice?.let { formatNumber(it) }.orEmpty()) }
@@ -97,15 +96,24 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     var categoryId by rememberSaveable(key) { mutableStateOf(existing?.categoryId.orEmpty()) }
     var newCategory by rememberSaveable(key) { mutableStateOf("") }
     var categoryBusy by remember { mutableStateOf(false) }
-    var photoPending by remember(key) { mutableStateOf<ByteArray?>(null) }
+    var photoPending by remember(key) { mutableStateOf(container.photoDrafts.readSync(key)) }
     var photoCleared by rememberSaveable(key) { mutableStateOf(false) }
     var cartonsIn by rememberSaveable(key) { mutableStateOf("") }
     var piecesIn by rememberSaveable(key) { mutableStateOf("") }
     var shopHasCartons by rememberSaveable(key) { mutableStateOf(false) }
     var locationId by rememberSaveable(key) { mutableStateOf(locations.firstOrNull()?.id.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
+    var completed by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var confirmDiscard by remember { mutableStateOf(false) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    // افزودن دسته هم نوشتنِ در جریان است: تا تمام نشده خروج/ذخیره/کنترل‌ها
+    // نباید هم‌زمان جلو بروند.
+    val working = busy || categoryBusy
+
+    // فقط پیش‌نویسِ همین فرم می‌ماند؛ فایل‌های رهاشدهٔ فرم‌های قبلی پاک می‌شوند.
+    LaunchedEffect(key) {
+        container.photoDrafts.clearOthers(key)
+    }
 
     // A shelf deleted while this form was open must not receive the initial
     // stock (the repo would reject it); fall back to the first live location.
@@ -119,9 +127,10 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     // فرم هیچ راهی برای ساختنش نشان نمی‌داد.
     fun addCategory() {
         val name = newCategory.trim()
-        if (name.isEmpty() || categoryBusy) return
+        if (name.isEmpty() || working) return
         categoryBusy = true
-        scope.launch {
+        // scope برنامه: ساخت دسته با ترک صفحه لغو نشود.
+        container.appScope.launch {
             try {
                 val created = container.labels.addCategory(name)
                 categoryId = created.id
@@ -176,27 +185,66 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             )
         }
     }
-    val dirty = name != base.name ||
-        code != base.code ||
-        buyPrice != base.buyPrice ||
-        retailPrice != base.retailPrice ||
-        wholesale != base.wholesale ||
-        packSize != base.packSize ||
-        note != base.note ||
-        barcodes != base.barcodes ||
-        brandId != base.brandId ||
-        categoryId != base.categoryId ||
-        newCategory.isNotBlank() ||
-        photoPending != null ||
-        photoCleared ||
-        (existing == null && entryPieces > 0)
+    val dirty = !completed && (
+        name != base.name ||
+            code != base.code ||
+            buyPrice != base.buyPrice ||
+            retailPrice != base.retailPrice ||
+            wholesale != base.wholesale ||
+            packSize != base.packSize ||
+            note != base.note ||
+            barcodes != base.barcodes ||
+            brandId != base.brandId ||
+            categoryId != base.categoryId ||
+            newCategory.isNotBlank() ||
+            photoPending != null ||
+            photoCleared ||
+            (existing == null && entryPieces > 0)
+        )
 
     fun requestLeave() {
-        if (busy) return
+        if (working) return
         if (dirty) confirmDiscard = true else onDone()
     }
 
+    fun clearPhotoDraft() {
+        container.appScope.launch { container.photoDrafts.clear(key) }
+    }
+
+    fun setPendingPhoto(bytes: ByteArray?) {
+        photoPending = bytes
+        if (bytes != null) {
+            photoCleared = false
+            container.appScope.launch { container.photoDrafts.write(key, bytes) }
+        } else {
+            clearPhotoDraft()
+        }
+    }
+
+    /** «دور بریز»: همهٔ فرم به حالت اولیه برمی‌گردد و فایل عکس موقت هم پاک می‌شود. */
+    fun discardChanges() {
+        name = base.name
+        code = base.code
+        buyPrice = base.buyPrice
+        retailPrice = base.retailPrice
+        wholesale = base.wholesale
+        packSize = base.packSize
+        note = base.note
+        barcodes = base.barcodes
+        brandId = base.brandId
+        categoryId = base.categoryId
+        newCategory = ""
+        cartonsIn = ""
+        piecesIn = ""
+        shopHasCartons = false
+        photoPending = null
+        photoCleared = false
+        scanOpen = false
+        clearPhotoDraft()
+    }
+
     fun save() {
+        if (working) return
         // هیچ فیلدی اجباری نیست (AGENTS.md بخش ۲۵): نام خالی هم ذخیره می‌شود و
         // فهرست‌ها «بدون نام» نشان می‌دهند؛ فقط عیب واقعی جلوی ذخیره را می‌گیرد.
         // پول مثل وب اعتبارسنجی می‌شود: متن نامعتبر یا منفی با پیام خودش برمی‌گردد
@@ -223,8 +271,12 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             parseIntegerInput(piecesIn) ?: 0,
             size,
         )
+        val pendingBytes = photoPending
+        val cleared = photoCleared
         busy = true
-        scope.launch {
+        // scope برنامه، نه scope صفحه: ذخیرهٔ کالا (و نوشتن عکس) با ترک/چرخش
+        // صفحه یا از بین رفتن ترکیب نباید وسط کار لغو شود.
+        container.appScope.launch {
             // عکس مثل بقیهٔ فیلدها با همین ذخیره می‌نشیند: انتخاب‌شده را می‌نویسد و
             // «حذف عکس» را هم همان‌جا اعمال می‌کند (رفتار نسخهٔ وب).
             var savedId: ID? = existing?.id
@@ -264,16 +316,22 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                         ),
                     )
                 }
-                val pendingBytes = photoPending
                 if (pendingBytes != null && savedId != null) {
                     photoNote = runCatching { container.photos.setPhoto(savedId, pendingBytes) }
-                        .fold({ Fa.photos.saved }, { Fa.photos.failed })
-                } else if (photoCleared && savedId != null) {
+                        .fold({ Fa.photos.saved }, { Fa.photos.saveFailed })
+                } else if (cleared && savedId != null) {
                     container.photos.deletePhoto(savedId)
                     photoNote = Fa.photos.deleted
                 }
-                val base = if (existing == null) Fa.products.saved else Fa.products.updated
-                showMessage(base + (photoNote?.let { " · $it" } ?: ""))
+                // ذخیره موفق شد؛ پیش‌نویس عکس موقت دیگر پاک می‌شود.
+                container.photoDrafts.clear(key)
+                photoPending = null
+                photoCleared = false
+                // صفحه تا پایان انیمیشن خروج هم دیگر «کثیف» نیست تا نوار پایین
+                // در همان چند فریم پرسش دورریختن را برای فرمِ ذخیره‌شده نشان ندهد.
+                completed = true
+                val baseMessage = if (existing == null) Fa.products.saved else Fa.products.updated
+                showMessage(baseMessage + (photoNote?.let { " · $it" } ?: ""))
                 onDone()
             } catch (error: Throwable) {
                 showMessage(messageFor(error))
@@ -281,6 +339,12 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                 busy = false
             }
         }
+    }
+
+    // خروج با فلش/بک سیستم هم از همین قرارداد رد می‌شود؛ تا وقتی مشغول است
+    // مصرف می‌شود و با تغییر ذخیره‌نشده پرسش «دور بریزی؟» می‌آید.
+    BackHandler(enabled = working || dirty) {
+        if (!working && dirty) confirmDiscard = true
     }
 
     // شناسهٔ ناموجود (کالای حذف‌شده یا مسیرِ کهنه) نباید فرمِ خالیِ «کالای تازه»
@@ -294,25 +358,16 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         return
     }
 
-    val leaveGuard = LocalUnsavedChangesGuard.current
-    DisposableEffect(leaveGuard, dirty) {
-        if (dirty) {
-            leaveGuard?.activate(
-                title = Fa.products.discardTitle,
-                body = Fa.products.discardBody,
-                confirmLabel = Fa.products.discardLeave,
-                dismissLabel = Fa.products.keepEditing,
-            )
-        } else {
-            leaveGuard?.deactivate()
-        }
-        onDispose {
-            if (dirty) leaveGuard?.deactivate()
-        }
-    }
-    BackHandler(enabled = busy || dirty) {
-        if (!busy && dirty) confirmDiscard = true
-    }
+    BindScreenGuard(
+        guard = leaveGuard,
+        dirty = dirty,
+        busy = working,
+        dirtyTitle = Fa.products.discardTitle,
+        dirtyBody = Fa.products.discardBody,
+        discardLabel = Fa.products.discardLeave,
+        keepLabel = Fa.products.keepEditing,
+        onDiscard = { discardChanges() },
+    )
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -324,21 +379,21 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         }
 
         // فرم یک تکه است و آکاردئونی ندارد: هر گروه تیتر خودش را دارد و کل
-        // فهرست در یک اسکرول میآید؛ نام خالی مجاز است (AGENTS.md بخش ۲۵).
+        // فهرست در یک اسکرول می‌آید؛ نام خالی مجاز است (AGENTS.md بخش ۲۵).
         item { SectionTitle(Fa.products.sectionInfo, Modifier.padding(horizontal = 12.dp)) }
         item {
             Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
-                TextField(Fa.products.name, name, { name = it }, supporting = Fa.products.nameHint)
+                TextField(Fa.products.name, name, { name = it }, supporting = Fa.products.nameHint, enabled = !working)
                 Spacer(Modifier.height(8.dp))
-                TextField(Fa.products.code, code, { code = it }, supporting = Fa.products.codeHint)
+                TextField(Fa.products.code, code, { code = it }, supporting = Fa.products.codeHint, enabled = !working)
             }
         }
 
         item { SectionTitle(Fa.products.sectionPrices, Modifier.padding(horizontal = 12.dp)) }
         item {
             Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
-                // قفل قیمت (مثل نسخهٔ وب): فقط در ویرایشِ کالای موجود پنهان میشود؛
-                // مقدار قبلی در همان state میماند و بی‌تغییر دوباره فرستاده میشود.
+                // قفل قیمت (مثل نسخهٔ وب): فقط در ویرایشِ کالای موجود پنهان می‌شود؛
+                // مقدار قبلی در همان state می‌ماند و بی‌تغییر دوباره فرستاده می‌شود.
                 // «کالای جدید» از خالی شروع می‌شود، پس فیلدش می‌ماند.
                 if (existing == null || costVisible) {
                     NumberField(
@@ -347,6 +402,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                         { buyPrice = it },
                         groupThousands = true,
                         suffix = currency,
+                        enabled = !working,
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -356,6 +412,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                     { retailPrice = it },
                     groupThousands = true,
                     suffix = currency,
+                    enabled = !working,
                 )
                 Spacer(Modifier.height(8.dp))
                 NumberField(
@@ -364,6 +421,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                     { wholesale = it },
                     groupThousands = true,
                     suffix = currency,
+                    enabled = !working,
                 )
             }
         }
@@ -376,6 +434,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                     selected = brandId,
                     onSelect = { brandId = it },
                     modifier = Modifier.padding(horizontal = 12.dp),
+                    enabled = !working,
                 )
             }
         }
@@ -389,13 +448,14 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                     options = listOf("" to Fa.products.noCategory) + categories.map { it.id to it.name },
                     selected = categoryId,
                     onSelect = { categoryId = it },
+                    enabled = !working,
                 )
                 Spacer(Modifier.height(8.dp))
-                TextField(Fa.products.newCategory, newCategory, { newCategory = it })
+                TextField(Fa.products.newCategory, newCategory, { newCategory = it }, enabled = !working)
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { addCategory() },
-                    enabled = !categoryBusy && newCategory.isNotBlank(),
+                    enabled = !working && newCategory.isNotBlank(),
                 ) { Text(Fa.products.addCategory) }
             }
         }
@@ -415,11 +475,12 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                             options = locations.map { it.id to it.name },
                             selected = selectedLocation?.id.orEmpty(),
                             onSelect = { locationId = it },
+                            enabled = !working,
                         )
                         Spacer(Modifier.height(8.dp))
                     }
                     if (openingIsShop) {
-                        NumberField(openingLabel, piecesIn, { piecesIn = it })
+                        NumberField(openingLabel, piecesIn, { piecesIn = it }, enabled = !working)
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -431,21 +492,25 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            Switch(checked = shopHasCartons, onCheckedChange = { shopHasCartons = it })
+                            Switch(
+                                checked = shopHasCartons,
+                                onCheckedChange = { shopHasCartons = it },
+                                enabled = !working,
+                            )
                         }
                         if (shopHasCartons) {
                             Spacer(Modifier.height(8.dp))
-                            NumberField(Fa.products.packSize, packSize, { packSize = it })
+                            NumberField(Fa.products.packSize, packSize, { packSize = it }, enabled = !working)
                             Spacer(Modifier.height(8.dp))
-                            NumberField(Fa.movements.cartons, cartonsIn, { cartonsIn = it })
+                            NumberField(Fa.movements.cartons, cartonsIn, { cartonsIn = it }, enabled = !working)
                         }
                     } else {
-                        NumberField(Fa.products.packSize, packSize, { packSize = it })
+                        NumberField(Fa.products.packSize, packSize, { packSize = it }, enabled = !working)
                         Spacer(Modifier.height(8.dp))
                         if (openingIsWarehouse) {
-                            NumberField(Fa.products.openingWarehouse, cartonsIn, { cartonsIn = it })
+                            NumberField(Fa.products.openingWarehouse, cartonsIn, { cartonsIn = it }, enabled = !working)
                         } else {
-                            NumberField(openingLabel, piecesIn, { piecesIn = it })
+                            NumberField(openingLabel, piecesIn, { piecesIn = it }, enabled = !working)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -454,7 +519,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 } else {
-                    NumberField(Fa.products.packSize, packSize, { packSize = it })
+                    NumberField(Fa.products.packSize, packSize, { packSize = it }, enabled = !working)
                 }
             }
         }
@@ -465,16 +530,15 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                 PhotoSection(
                     productId = existing?.id,
                     pending = photoPending,
-                    onPending = { bytes ->
-                        photoPending = bytes
-                        if (bytes != null) photoCleared = false
-                    },
+                    onPending = { bytes -> setPendingPhoto(bytes) },
                     cleared = photoCleared,
                     onCleared = {
                         photoPending = null
                         photoCleared = true
+                        clearPhotoDraft()
                     },
                     onMessage = showMessage,
+                    enabled = !working,
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -482,20 +546,21 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                     onValueChange = { barcodes = it },
                     label = { Text(Fa.scan.codes) },
                     supportingText = { Text(Fa.scan.codesHint) },
+                    enabled = !working,
                     minLines = 2,
                     textStyle = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(onClick = { scanOpen = true }) { Text(Fa.scan.addWithCamera) }
+                OutlinedButton(onClick = { scanOpen = true }, enabled = !working) { Text(Fa.scan.addWithCamera) }
                 Spacer(Modifier.height(8.dp))
-                TextField(Fa.products.note, note, { note = it })
+                TextField(Fa.products.note, note, { note = it }, enabled = !working)
             }
         }
 
         item {
             Column(modifier = Modifier.padding(12.dp)) {
-                Button(onClick = { save() }, enabled = !busy) {
+                Button(onClick = { save() }, enabled = !working) {
                     // برچسب دکمه فعل است؛ «کالا ذخیره شد» پیام بعد از ذخیره‌است، نه دستور.
                     Text(Fa.common.save)
                 }
@@ -504,15 +569,25 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                     // حذف بی‌واگرد است؛ مثل تأییدهای نسخهٔ وب یک پرسش می‌آید.
                     OutlinedButton(
                         onClick = { confirmDelete = true },
+                        enabled = !working,
                     ) {
                         Text(Fa.common.delete, color = toneColor(StockState.Out))
                     }
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
+                        enabled = !working,
                         onClick = {
-                            scope.launch {
-                                container.products.setActive(existing.id, !existing.active)
-                                showMessage(Fa.products.updated)
+                            if (working) return@OutlinedButton
+                            busy = true
+                            container.appScope.launch {
+                                try {
+                                    container.products.setActive(existing.id, !existing.active)
+                                    showMessage(Fa.products.updated)
+                                } catch (error: Throwable) {
+                                    showMessage(messageFor(error))
+                                } finally {
+                                    busy = false
+                                }
                             }
                         },
                     ) {
@@ -528,6 +603,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         BarcodeScannerDialog(
             onResult = { raw ->
                 scanOpen = false
+                if (working) return@BarcodeScannerDialog
                 val code = normalizeBarcode(raw)
                 val owner = if (code.isEmpty()) {
                     null
@@ -556,6 +632,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                 TextButton(
                     onClick = {
                         confirmDiscard = false
+                        discardChanges()
                         onDone()
                     },
                 ) { Text(Fa.products.discardLeave, color = toneColor(StockState.Out)) }
@@ -568,23 +645,35 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
 
     if (confirmDelete && existing != null) {
         AlertDialog(
-            onDismissRequest = { confirmDelete = false },
+            onDismissRequest = { if (!working) confirmDelete = false },
             title = { Text(Fa.common.confirm) },
             text = { Text(Fa.products.deleteConfirm.replace("{name}", displayProductName(existing.name))) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         confirmDelete = false
-                        scope.launch {
-                            container.products.softDelete(existing.id)
-                            showMessage(Fa.products.deleted)
-                            onDone()
+                        if (working) return@TextButton
+                        busy = true
+                        container.appScope.launch {
+                            try {
+                                container.products.softDelete(existing.id)
+                                container.photoDrafts.clear(key)
+                                photoPending = null
+                                photoCleared = false
+                                completed = true
+                                showMessage(Fa.products.deleted)
+                                onDone()
+                            } catch (error: Throwable) {
+                                showMessage(messageFor(error))
+                            } finally {
+                                busy = false
+                            }
                         }
                     },
                 ) { Text(Fa.common.delete, color = toneColor(StockState.Out)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text(Fa.common.cancel) }
+                TextButton(enabled = !working, onClick = { confirmDelete = false }) { Text(Fa.common.cancel) }
             },
         )
     }
@@ -620,6 +709,9 @@ internal fun messageFor(error: Throwable): String = when {
     error.message?.contains("AlreadyUndone") == true -> Fa.errors.alreadyUndone
     error.message?.contains("TransferSameLocation") == true -> Fa.movements.transferSame
     error.message?.contains("StockTakeEmpty") == true -> Fa.stocktake.nothingCounted
+    // «LocationHasStockTake» هم زیررشتهٔ «LocationHasStock» را دارد؛ اول این.
+    error.message?.contains("LocationHasStockTake") == true -> Fa.more.locationHasStockTake
+    error.message?.contains("LocationHasDraft") == true -> Fa.more.locationHasDraft
     error.message?.contains("LocationHasStock") == true -> {
         val qty = (error as? LocationHasStockException)?.qty ?: 0L
         Fa.more.locationHasStock.replace("{qty}", formatNumber(qty))

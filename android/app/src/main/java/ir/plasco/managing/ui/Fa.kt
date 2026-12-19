@@ -11,17 +11,18 @@ object Fa {
         const val save = "ذخیره"
         const val cancel = "لغو"
         const val delete = "حذف"
-        const val edit = "ویرایش"
         const val undo = "واگرد"
         const val search = "جست‌وجو"
-        const val more = "بیشتر"
-        const val loading = "دارد می‌خواند…"
         const val unknown = "نامشخص"
         const val confirm = "مطمئنی؟"
         const val back = "برگشت"
         const val none = "هیچ‌کدام"
-        const val all = "همه"
         const val lockedValue = "•••"
+        const val ok = "باشه"
+        const val busyTitle = "دارد انجام می‌شود"
+        const val busyBody = "تا تمام‌شدن این کار صبر کن؛ بعد می‌شود از صفحه رفت."
+        const val minusOne = "−۱"
+        const val plusOne = "+۱"
     }
 
     object nav {
@@ -104,7 +105,6 @@ object Fa {
     }
 
     object photos {
-        const val title = "عکس"
         const val hint = "عکس خودش کوچک می‌شود."
         const val add = "افزودن عکس"
         const val remove = "حذف عکس"
@@ -115,15 +115,17 @@ object Fa {
         const val removeConfirm = "عکس این کالا پاک شود؟"
         const val pendingHint = "با ذخیرهٔ فرم ثبت می‌شود."
         const val clearHint = "با ذخیرهٔ فرم پاک می‌شود."
-        const val saved = "عکس ذخیره شد"
-        const val deleted = "عکس پاک شد"
+        const val saved = "عکس ذخیره شد."
+        const val deleted = "عکس پاک شد."
         const val failed = "این فایل عکس نبود."
+        const val saveFailed = "عکس ذخیره نشد."
         const val noCamera = "دوربین گوشی باز نشد."
         const val cameraDenied = "برای گرفتن عکس، اجازهٔ دوربین لازم است."
     }
 
     object movements {
         const val title = "حرکات"
+        const val recentCount = "{count} حرکت آخر"
         const val newMovement = "ثبت حرکت"
         const val receive = "ثبت ورود"
         const val sale = "ثبت خروج"
@@ -137,6 +139,9 @@ object Fa {
         const val transferIn = "انتقال به"
         const val transferOut = "انتقال از"
         const val liveTotal = "جمع"
+        const val changeProduct = "تغییر کالا"
+        const val stepMinusTen = "−۱۰"
+        const val stepPlusTen = "+۱۰"
         const val enterQty = "تعداد را بنویس."
         const val zeroQty = "تعداد باید بیشتر از صفر باشد."
         const val adjustTarget = "تعداد درست"
@@ -166,7 +171,6 @@ object Fa {
 
     object stocktake {
         const val title = "شمارش انبار"
-        const val start = "شمارش تازه"
         const val location = "مکان شمارش"
         const val pickLocation = "مکان شمارش را انتخاب کن"
         const val counted = "شمرده شد"
@@ -184,6 +188,7 @@ object Fa {
         const val statusApplied = "ثبت‌شده"
         const val statusCancelled = "لغو‌شده"
         const val history = "شمارش‌های گذشته"
+        const val historyShort = "تاریخچه"
         const val deltaCount = "{count} کالا در این شمارش تغییر می‌کند"
         const val empty = "برای این مکان چیزی برای شمارش نیست."
         const val historyEmpty = "هنوز شمارشی ثبت نشده."
@@ -198,6 +203,8 @@ object Fa {
         const val discard = "دور انداختن"
         const val keepCounting = "ادامهٔ شمارش"
         const val draftRestored = "شمارش‌های ذخیره‌نشدهٔ دفعهٔ قبل برگشتند."
+        const val atLocation = "در این مکان"
+        const val locationRemoved = "مکان این شمارش حذف شد؛ شمارش‌های ذخیره‌نشده پاک شدند."
     }
 
     object more {
@@ -213,7 +220,6 @@ object Fa {
         const val scaleNormal = "معمولی"
         const val scaleLarge = "بزرگ"
         const val scaleHuge = "خیلی بزرگ"
-        const val settingsSaved = "تنظیمات ذخیره شد"
         const val labels = "برندها، دسته‌ها و مکان‌ها"
         const val brands = "برندها"
         const val categories = "دسته‌ها"
@@ -221,10 +227,11 @@ object Fa {
         const val newBrand = "برند تازه"
         const val newCategory = "دستهٔ تازه"
         const val newLocation = "مکان تازه"
-        const val name = "نام"
         const val removeConfirm = "«{name}» حذف شود؟"
         const val removed = "حذف شد"
         const val locationHasStock = "این مکان {qty} عدد موجودی دارد؛ اول موجودی را جابه‌جا کن."
+        const val locationHasStockTake = "این مکان یک شمارش نیمه‌کاره دارد؛ اول آن را ثبت یا دور بینداز."
+        const val locationHasDraft = "برای این مکان شمارش ذخیره‌نشده هست؛ اول در «شمارش انبار» آن را ثبت یا دور بینداز."
         const val data = "داده‌ها و بکاپ"
         const val dataHint = "فایل بکاپ ZIP بساز و همان فایل نسخهٔ وب را هم اینجا باز کن."
         const val lastBackup = "آخرین بکاپ"
@@ -260,8 +267,11 @@ object Fa {
         const val merge = "ادغام"
         const val working = "دارد انجام می‌شود…"
         const val created = "بکاپ آماده شد"
+        const val createdSummary = "{products} کالا، {photos} عکس، {movements} حرکت، {kb} کیلوبایت"
         const val restored = "بازیابی انجام شد"
         const val restoredMerge = "ادغام انجام شد"
+        const val restoredSummary = "{products} کالا، {photos} عکس، {movements} حرکت"
+        const val localStats = "{products} کالا · {photos} عکس · {movements} حرکت"
         const val invalid = "این فایل بکاپ پلاسکو نیست."
         const val fileFailed = "فایل باز نشد."
         const val newerFile =
@@ -313,7 +323,6 @@ object Fa {
             "همهٔ کالاها، حرکات، عکس‌ها و تنظیمات این گوشی پاک می‌شوند و برنامه از صفر شروع می‌کند. " +
                 "این کار برگشت‌پذیر نیست؛ اگر بکاپ نداری، اول از گوشی خارج نشو و بکاپ بگیر."
         const val resetting = "در حال بازنشانی…"
-        const val saveFailed = "ذخیره نشد."
         const val duplicateCode = "این کد قبلاً استفاده شده."
         const val codeExhausted = "شمارهٔ خودکار کدها ته کشیده؛ یک کد دستی بگذار."
         const val alreadyUndone = "این حرکت قبلاً واگرد شده."

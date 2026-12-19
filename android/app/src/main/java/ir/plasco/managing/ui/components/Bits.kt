@@ -158,6 +158,7 @@ fun ChipRow(
     selected: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
@@ -169,6 +170,7 @@ fun ChipRow(
                 selected = value == selected,
                 onClick = { onSelect(value) },
                 label = { Text(label) },
+                enabled = enabled,
             )
         }
     }
@@ -241,7 +243,7 @@ fun ScreenHeader(
         if (onBack != null) {
             IconButton(onClick = onBack) {
                 // نسخهٔ AutoMirrored در حالت راست‌چین خودش به راست اشاره می‌کند.
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "برگشت")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = Fa.common.back)
             }
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -261,15 +263,15 @@ fun ScreenHeader(
 /** نام فارسی هر نوع حرکت — مو‌به‌مو مثل `MOVEMENT_LABELS` نسخهٔ وب (`features/stock/labels.ts`). */
 fun movementLabel(type: MovementType): String = when (type) {
     MovementType.Initial -> Fa.movements.initial
-    MovementType.Receive -> "ورود"
-    MovementType.Sale -> "فروش"
-    MovementType.ReturnIn -> "برگشتی از مشتری"
-    MovementType.ReturnOut -> "برگشتی به شرکت"
-    MovementType.Adjust -> "اصلاح"
-    MovementType.Count -> "شمارش"
-    MovementType.TransferOut -> "رفت به جای دیگر"
-    MovementType.TransferIn -> "آمد از جای دیگر"
-    MovementType.Damage -> "خرابی"
+    MovementType.Receive -> Fa.movements.receive
+    MovementType.Sale -> Fa.movements.sale
+    MovementType.ReturnIn -> Fa.movements.returnIn
+    MovementType.ReturnOut -> Fa.movements.returnOut
+    MovementType.Adjust -> Fa.movements.adjust
+    MovementType.Count -> Fa.movements.count
+    MovementType.TransferOut -> Fa.movements.transferOut
+    MovementType.TransferIn -> Fa.movements.transferIn
+    MovementType.Damage -> Fa.movements.damage
 }
 
 /**

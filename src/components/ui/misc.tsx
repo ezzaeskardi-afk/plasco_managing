@@ -71,6 +71,7 @@ export function Select({
   allowEmpty,
   emptyLabel = 'همه',
   className,
+  disabled = false,
 }: {
   value: string;
   onValueChange: (value: string) => void;
@@ -80,17 +81,19 @@ export function Select({
   allowEmpty?: boolean;
   emptyLabel?: string;
   className?: string;
+  disabled?: boolean;
 }) {
   const items = allowEmpty ? [{ value: '__all__', label: emptyLabel }, ...options] : options;
   return (
     <SelectPrimitive.Root
       value={value === '' && allowEmpty ? '__all__' : value}
       onValueChange={(next) => onValueChange(next === '__all__' ? '' : next)}
+      disabled={disabled}
     >
       <SelectPrimitive.Trigger
         id={id}
         className={cn(
-          'flex h-12 w-full items-center justify-between gap-2 rounded-input border border-line bg-paper px-3 text-start text-ink transition-none data-[placeholder]:text-crate hover:border-crate/40 focus:border-basin',
+          'flex h-12 w-full items-center justify-between gap-2 rounded-input border border-line bg-paper px-3 text-start text-ink transition-none data-[placeholder]:text-crate hover:border-crate/40 focus:border-basin disabled:opacity-50',
           className,
         )}
       >

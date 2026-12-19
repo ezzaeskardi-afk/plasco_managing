@@ -1,5 +1,6 @@
 package ir.plasco.managing.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,17 +12,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,8 +41,10 @@ import ir.plasco.managing.domain.formatNumber
 import ir.plasco.managing.domain.parseIntegerInput
 import ir.plasco.managing.model.MovementType
 import ir.plasco.managing.model.Product
+import ir.plasco.managing.ui.BindScreenGuard
 import ir.plasco.managing.ui.Fa
 import ir.plasco.managing.ui.LocalAppContainer
+import ir.plasco.managing.ui.LocalScreenGuard
 import ir.plasco.managing.ui.LocalShowMessage
 import ir.plasco.managing.ui.components.ChipRow
 import ir.plasco.managing.ui.components.NumberField
@@ -67,12 +72,16 @@ private enum class Action(val label: String, val type: MovementType?, val outgoi
 
 private const val PICKER_LIMIT = 20
 
+/** «تعداد در کارتن» پیش‌فرضِ خود کالا؛ فقط وقتی بسته‌بندی کارتنی دارد. */
+private fun packSizeText(product: Product?): String =
+    (product?.packSize ?: 0).let { if (it > 1) it.toString() else "" }
+
 @Composable
 fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> Unit) {
     val container = LocalAppContainer.current
     val showMessage = LocalShowMessage.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val leaveGuard = LocalScreenGuard.current
     val products by container.hub.products.collectAsStateWithLifecycle()
     val levels by container.hub.levels.collectAsStateWithLifecycle()
     val totals by container.hub.totals.collectAsStateWithLifecycle()
@@ -80,28 +89,38 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
     val brands by container.hub.brands.collectAsStateWithLifecycle()
     val index by container.hub.searchIndex.collectAsStateWithLifecycle()
 
-    var action by remember {
-        mutableStateOf(
-            // «انتقال» تایپ تک‌حرکتی ندارد (دو ساق transfer_out/transfer_in دارد)؛
-            // برای همین جداگانه تطبیق داده می‌شود.
-            if (initialType == "transfer") {
-                Action.Transfer
-            } else {
-                Action.entries.firstOrNull { it.type?.wire == initialType } ?: Action.Receive
-            },
-        )
+    val initialAction = remember(initialType) {
+        // «انتقال» تایپ تک‌حرکتی ندارد (دو ساق transfer_out/transfer_in دارد)؛
+        // برای همین جداگانه تطبیق داده می‌شود.
+        if (initialType == "transfer") {
+            Action.Transfer
+        } else {
+            Action.entries.firstOrNull { it.type?.wire == initialType } ?: Action.Receive
+        }
     }
-    var productId by remember { mutableStateOf(initialProductId) }
-    var locationId by remember { mutableStateOf("") }
-    var toLocationId by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    var cartons by remember { mutableStateOf("") }
-    var perCarton by remember { mutableStateOf("") }
-    var pieces by remember { mutableStateOf("") }
-    var targetQty by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    val initialProduct = products.firstOrNull { it.id == initialProductId }
+    val initialAutoPerCarton = packSizeText(initialProduct)
+    // پیش‌نویس فرم در برابر kill شدن پردازه هم می‌ماند (همان قرارداد fallback نسخهٔ وب
+    // در SessionStorage، ولی اینجا با rememberSaveable). مقصد/مکانِ خودکار در
+    // پایهٔ همان لحظه ثبت می‌شود تا انتخابِ پیش‌فرض «تغییر کاربر» حساب نشود.
+    var action by rememberSaveable { mutableStateOf(initialAction) }
+    var productId by rememberSaveable { mutableStateOf(initialProductId) }
+    var locationId by rememberSaveable { mutableStateOf("") }
+    var baseLocationId by rememberSaveable { mutableStateOf("") }
+    var toLocationId by rememberSaveable { mutableStateOf("") }
+    var baseToLocationId by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var cartons by rememberSaveable { mutableStateOf("") }
+    // فرم تازه با «تعداد در کارتن» همان کالا شروع می‌شود تا مقدار خالی/تغییرکرده
+    // فرم را بی‌دلیل «کثیف» نکند؛ پیش‌نویسِ ذخیره‌شده مقدار خودش را برمی‌گرداند.
+    var perCarton by rememberSaveable { mutableStateOf(initialAutoPerCarton) }
+    var pieces by rememberSaveable { mutableStateOf("") }
+    var targetQty by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var completed by remember { mutableStateOf(false) }
     var scanOpen by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
 
     val selected = products.firstOrNull { it.id == productId }
     val brandNames = remember(brands) { brands.associate { it.id to it.name } }
@@ -129,10 +148,12 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
     val perCartonEntered = parseIntegerInput(perCarton) ?: 0
     val qty = cartonPieces(cartonsEntered, perCartonEntered, parseIntegerInput(pieces) ?: 0)
     val perCartonMissing = cartonsEntered > 0 && perCartonEntered < 2
+    val autoPerCarton = packSizeText(selected)
 
     // استپرهای ±۱/±۱۰ عدد کل را عوض می‌کنند و دوباره به کارتن + عدد باز می‌شکنند
     // (همان bump نسخهٔ وب: با «تعداد در کارتن» معتبر، تقسیم؛ وگرنه همه در «عدد»).
     fun bump(delta: Int) {
+        if (busy) return
         val next = maxOf(0, qty + delta)
         if (perCartonEntered >= 2) {
             val count = next / perCartonEntered
@@ -147,7 +168,12 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
 
     // «تعداد در کارتن» از خود کالا می‌آید؛ با عوض شدن کالا عددهای فرم صفر می‌شوند
     // تا تعداد یک کالا روی کالای بعدی ننشیند (به‌جای چسبیدن به کالای قبلی).
+    // اولین ترکیب (و بازیابی پیش‌نویس بعد از kill) نباید مقادیر ذخیره‌شده را پاک کند.
+    var lastProductKey by rememberSaveable { mutableStateOf<String?>(selected?.id) }
     LaunchedEffect(selected?.id) {
+        val key = selected?.id
+        if (lastProductKey == key) return@LaunchedEffect
+        lastProductKey = key
         cartons = ""
         pieces = ""
         targetQty = ""
@@ -160,18 +186,58 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
     LaunchedEffect(locations) {
         if (locations.none { it.id == locationId }) {
             val remembered = LocationMemory.read(context)
-            locationId = locations.firstOrNull { it.id == remembered }?.id
+            val next = locations.firstOrNull { it.id == remembered }?.id
                 ?: locations.firstOrNull()?.id.orEmpty()
+            locationId = next
+            baseLocationId = next
         }
     }
     // مقصد انتقال باید همیشه متمایز و زنده باشد؛ با عوض شدن مبدأ ریست می‌شود.
     LaunchedEffect(locationId, locations) {
         if (toLocationId == locationId || locations.none { it.id == toLocationId }) {
-            toLocationId = locations.firstOrNull { it.id != locationId }?.id.orEmpty()
+            val next = locations.firstOrNull { it.id != locationId }?.id.orEmpty()
+            toLocationId = next
+            baseToLocationId = next
         }
     }
 
+    val dirty = !completed && (
+        action != initialAction ||
+            productId != initialProductId ||
+            locationId != baseLocationId ||
+            // مقصد فقط در «انتقال» معنی دارد؛ تغییرش زیر حالت دیگر نباید فرم را
+            // برای همیشه کثیف نگه دارد.
+            (action == Action.Transfer && toLocationId != baseToLocationId) ||
+            cartons.isNotBlank() ||
+            pieces.isNotBlank() ||
+            targetQty.isNotBlank() ||
+            note.isNotBlank() ||
+            query.isNotBlank() ||
+            perCarton != autoPerCarton
+        )
+
+    // «دور بریز» یعنی برگرداندن فرم به حالت تمیز، تا guard هم واقعاً باز شود.
+    fun discardDraft() {
+        productId = initialProductId
+        action = initialAction
+        locationId = baseLocationId
+        toLocationId = baseToLocationId
+        query = ""
+        settledQuery = ""
+        cartons = ""
+        pieces = ""
+        perCarton = initialAutoPerCarton
+        targetQty = ""
+        note = ""
+    }
+
+    fun requestLeave() {
+        if (busy) return
+        if (dirty) confirmDiscard = true else onDone()
+    }
+
     fun submit() {
+        if (busy) return
         val product = selected
         if (product == null) {
             showMessage(Fa.movements.pickProduct)
@@ -195,7 +261,8 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                 return
             }
             busy = true
-            scope.launch {
+            // scope برنامه، نه scope صفحه: ترک/چرخش صفحه نباید ثبت را وسط کار لغو کند.
+            container.appScope.launch {
                 try {
                     container.stock.apply(
                         MovementInput(
@@ -208,6 +275,8 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                     )
                     showMessage(Fa.movements.saved)
                     LocationMemory.write(context, locationId)
+                    // در انیمیشن خروج هم دیگر کثیف/مشغول نیست.
+                    completed = true
                     onDone()
                 } catch (error: Throwable) {
                     showMessage(messageFor(error))
@@ -232,7 +301,7 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
             return
         }
         busy = true
-        scope.launch {
+        container.appScope.launch {
             try {
                 if (action == Action.Transfer) {
                     container.stock.transfer(product.id, locationId, toLocationId, qty, note.ifBlank { null })
@@ -263,6 +332,7 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                 }
                 showMessage(Fa.movements.saved)
                 LocationMemory.write(context, locationId)
+                completed = true
                 onDone()
             } catch (error: Throwable) {
                 showMessage(messageFor(error))
@@ -272,13 +342,33 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
         }
     }
 
+    // خروج با فلش/بک سیستم هم از همین قرارداد رد می‌شود؛ تا وقتی مشغول است
+    // مصرف می‌شود و با تغییر ذخیره‌نشده پرسش «دور بریزم؟» می‌آید.
+    BackHandler(enabled = busy || dirty) {
+        if (!busy && dirty) confirmDiscard = true
+    }
+    BindScreenGuard(
+        guard = leaveGuard,
+        dirty = dirty,
+        busy = busy,
+        dirtyTitle = Fa.products.discardTitle,
+        dirtyBody = Fa.products.discardBody,
+        discardLabel = Fa.products.discardLeave,
+        keepLabel = Fa.products.keepEditing,
+        onDiscard = { discardDraft() },
+    )
+
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
             ScreenHeader(
                 title = Fa.movements.newMovement,
                 subtitle = action.label,
-                onBack = onDone,
-                action = { OutlinedButton(onClick = { scanOpen = true }) { Text(Fa.scan.button) } },
+                onBack = { requestLeave() },
+                action = {
+                    OutlinedButton(onClick = { if (!busy) scanOpen = true }, enabled = !busy) {
+                        Text(Fa.scan.button)
+                    }
+                },
             )
         }
 
@@ -286,8 +376,9 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
             ChipRow(
                 options = Action.entries.map { it.name to it.label },
                 selected = action.name,
-                onSelect = { name -> action = Action.valueOf(name) },
+                onSelect = { name -> if (!busy) action = Action.valueOf(name) },
                 modifier = Modifier.padding(horizontal = 12.dp),
+                enabled = !busy,
             )
         }
 
@@ -295,8 +386,9 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
             item {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = { if (!busy) query = it },
                     label = { Text(Fa.movements.pickProduct) },
+                    enabled = !busy,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -307,7 +399,7 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                     product = product,
                     total = totals[product.id] ?: 0,
                     brandName = brandNames[product.brandId],
-                    onClick = { productId = product.id },
+                    onClick = { if (!busy) productId = product.id },
                 )
             }
         } else {
@@ -322,7 +414,15 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        OutlinedButton(onClick = { productId = ""; query = ""; settledQuery = "" }) { Text("تغییر کالا") }
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = {
+                                if (busy) return@OutlinedButton
+                                productId = ""
+                                query = ""
+                                settledQuery = ""
+                            },
+                        ) { Text(Fa.movements.changeProduct) }
                     }
                 }
             }
@@ -339,8 +439,9 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
             ChipRow(
                 options = locations.map { it.id to it.name },
                 selected = locationId,
-                onSelect = { locationId = it },
+                onSelect = { if (!busy) locationId = it },
                 modifier = Modifier.padding(horizontal = 12.dp),
+                enabled = !busy,
             )
         }
         // مثل نسخهٔ وب، برای انتقال موجودی مبدأ نشان داده نمی‌شود.
@@ -361,8 +462,9 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                 ChipRow(
                     options = locations.filter { it.id != locationId }.map { it.id to it.name },
                     selected = toLocationId,
-                    onSelect = { toLocationId = it },
+                    onSelect = { if (!busy) toLocationId = it },
                     modifier = Modifier.padding(horizontal = 12.dp),
+                    enabled = !busy,
                 )
             }
         }
@@ -375,20 +477,32 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                     NumberField(
                         Fa.movements.adjustTarget,
                         targetQty,
-                        { targetQty = it },
+                        { if (!busy) targetQty = it },
                         supporting = Fa.movements.adjustHelp,
+                        enabled = !busy,
                     )
                 } else {
-                    NumberField(Fa.movements.cartons, cartons, { cartons = it })
+                    NumberField(
+                        Fa.movements.cartons,
+                        cartons,
+                        { if (!busy) cartons = it },
+                        enabled = !busy,
+                    )
                     Spacer(Modifier.height(8.dp))
                     NumberField(
                         Fa.movements.perCarton,
                         perCarton,
-                        { perCarton = it },
+                        { if (!busy) perCarton = it },
                         supporting = if (perCartonMissing) Fa.movements.perCartonNeeded else null,
+                        enabled = !busy,
                     )
                     Spacer(Modifier.height(8.dp))
-                    NumberField(Fa.movements.pieces, pieces, { pieces = it })
+                    NumberField(
+                        Fa.movements.pieces,
+                        pieces,
+                        { if (!busy) pieces = it },
+                        enabled = !busy,
+                    )
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -401,18 +515,26 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                             style = MaterialTheme.typography.bodyLarge,
                         )
                         Row {
-                            OutlinedButton(onClick = { bump(-10) }) { Text("−۱۰") }
+                            OutlinedButton(onClick = { bump(-10) }, enabled = !busy) {
+                                Text(Fa.movements.stepMinusTen)
+                            }
                             Spacer(Modifier.width(4.dp))
-                            OutlinedButton(onClick = { bump(-1) }) { Text("−۱") }
+                            OutlinedButton(onClick = { bump(-1) }, enabled = !busy) {
+                                Text(Fa.common.minusOne)
+                            }
                             Spacer(Modifier.width(4.dp))
-                            OutlinedButton(onClick = { bump(1) }) { Text("+۱") }
+                            OutlinedButton(onClick = { bump(1) }, enabled = !busy) {
+                                Text(Fa.common.plusOne)
+                            }
                             Spacer(Modifier.width(4.dp))
-                            OutlinedButton(onClick = { bump(10) }) { Text("+۱۰") }
+                            OutlinedButton(onClick = { bump(10) }, enabled = !busy) {
+                                Text(Fa.movements.stepPlusTen)
+                            }
                         }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                TextField(Fa.movements.note, note, { note = it })
+                TextField(Fa.movements.note, note, { if (!busy) note = it }, enabled = !busy)
             }
         }
 
@@ -429,16 +551,38 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
         BarcodeScannerDialog(
             onResult = { code ->
                 scanOpen = false
+                if (busy) return@BarcodeScannerDialog
                 val found = findProductByBarcode(products, code)
                 if (found == null) {
                     showMessage(Fa.scan.notFound + " " + code)
                 } else {
                     productId = found.id
                     query = ""
+                    settledQuery = ""
                     showMessage(displayProductName(found.name))
                 }
             },
             onDismiss = { scanOpen = false },
+        )
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(Fa.products.discardTitle) },
+            text = { Text(Fa.products.discardBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDiscard = false
+                        discardDraft()
+                        onDone()
+                    },
+                ) { Text(Fa.products.discardLeave) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text(Fa.products.keepEditing) }
+            },
         )
     }
 }

@@ -1,18 +1,23 @@
 package ir.plasco.managing.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -52,8 +56,10 @@ import ir.plasco.managing.model.ID
 import ir.plasco.managing.model.Product
 import ir.plasco.managing.model.StockTake
 import ir.plasco.managing.model.StockTakeStatus
+import ir.plasco.managing.ui.BindScreenGuard
 import ir.plasco.managing.ui.Fa
 import ir.plasco.managing.ui.LocalAppContainer
+import ir.plasco.managing.ui.LocalScreenGuard
 import ir.plasco.managing.ui.LocalShowMessage
 import ir.plasco.managing.ui.components.ChipRow
 import ir.plasco.managing.ui.components.EmptyState
@@ -71,7 +77,6 @@ fun StockTakeScreen(onBack: () -> Unit) {
     val container = LocalAppContainer.current
     val showMessage = LocalShowMessage.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val products by container.hub.products.collectAsStateWithLifecycle()
     val levels by container.hub.levels.collectAsStateWithLifecycle()
     val locations by container.hub.locations.collectAsStateWithLifecycle()
@@ -81,6 +86,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
     val counts = remember { mutableStateMapOf<ID, String>() }
     var busy by remember { mutableStateOf(false) }
     var scanOpen by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
     var scanTarget by remember { mutableStateOf<Product?>(null) }
     var scanCount by remember { mutableStateOf("") }
     var confirmApply by remember { mutableStateOf(false) }
@@ -106,14 +112,23 @@ fun StockTakeScreen(onBack: () -> Unit) {
     }
 
     // همان مکان آخر «ثبت ورود/خروج»؛ اگر آن مکان حذف شده باشد، شمارش‌های
-    // نیمه‌کاره هم به مکان تازه منتقل نمی‌شوند.
+    // نیمه‌کاره هم به مکان تازه منتقل نمی‌شوند. (حذف مکانِ دارای شمارش باز یا
+    // پیش‌نویس در LabelRepo رد می‌شود؛ این مسیر فقط برای حذف بیرونی/بازیابی است
+    // و دیگر بی‌صدا نیست.)
     LaunchedEffect(locations) {
+        // تا فهرست واقعی مکان‌ها نرسیده، انتخاب پیش‌فرض/پاک‌کردن زودهنگام نکن.
+        if (locations.isEmpty()) return@LaunchedEffect
         if (locations.none { it.id == locationId }) {
+            val hadPending = counts.values.any { it.isNotBlank() }
             val remembered = LocationMemory.read(context)
             locationId = locations.firstOrNull { it.id == remembered }?.id
                 ?: locations.firstOrNull()?.id.orEmpty()
             counts.clear()
             resumeId = null
+            if (hadPending) {
+                container.drafts.clear()
+                showMessage(Fa.stocktake.locationRemoved)
+            }
         }
     }
 
@@ -201,6 +216,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
     // خالی = بی‌صدا پاک می‌شود، نامعتبر یا منفی = خطا و دیالوگ می‌ماند (مثل وب)،
     // و پیام موفقیت فقط وقتی می‌آید که واقعاً عددی ذخیره شده باشد.
     fun saveScan(next: Boolean) {
+        if (busy) return
         val target = scanTarget ?: return
         val text = scanCount.trim()
         if (text.isEmpty()) {
@@ -234,7 +250,9 @@ fun StockTakeScreen(onBack: () -> Unit) {
             return
         }
         busy = true
-        scope.launch {
+        // scope برنامه: ثبت شمارش حتی اگر صفحه به هر دلیلی از ترکیب بیرون برود
+        // نباید وسط تراکنش لغو شود.
+        container.appScope.launch {
             try {
                 container.stock.applyStockTake(locationId, counted, stockTakeId = resumeId)
                 LocationMemory.write(context, locationId)
@@ -263,7 +281,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
     }
 
     fun requestLocation(id: String) {
-        if (id == locationId) return
+        if (busy || id == locationId) return
         if (hasPendingCounts) {
             discardLocation = id
         } else {
@@ -277,16 +295,24 @@ fun StockTakeScreen(onBack: () -> Unit) {
     // Continuing a saved session is a switch of working set just like changing
     // the location; pending counts must not be replaced without the dialog.
     fun resumeTake(id: ID) {
-        scope.launch {
-            val saved = container.stock.itemsOf(id)
-            val take = stockTakes.firstOrNull { it.id == id && it.status == StockTakeStatus.Open }
-                ?: return@launch
-            locationId = take.locationId
-            counts.clear()
-            // همهٔ شمارش‌های جلسه برمی‌گردند — حتی کالایی که از آن موقع
-            // غیرفعال شده؛ وب هم آیتم‌ها را بی‌فیلتر برمی‌گرداند.
-            saved.forEach { counts[it.productId] = it.counted.toString() }
-            resumeId = take.id
+        if (busy) return
+        busy = true
+        container.appScope.launch {
+            try {
+                val saved = container.stock.itemsOf(id)
+                val take = stockTakes.firstOrNull { it.id == id && it.status == StockTakeStatus.Open }
+                    ?: return@launch
+                locationId = take.locationId
+                counts.clear()
+                // همهٔ شمارش‌های جلسه برمی‌گردند — حتی کالایی که از آن موقع
+                // غیرفعال شده؛ وب هم آیتم‌ها را بی‌فیلتر برمی‌گرداند.
+                saved.forEach { counts[it.productId] = it.counted.toString() }
+                resumeId = take.id
+            } catch (error: Throwable) {
+                showMessage(messageFor(error))
+            } finally {
+                busy = false
+            }
         }
     }
 
@@ -310,7 +336,8 @@ fun StockTakeScreen(onBack: () -> Unit) {
     fun revertTake(id: ID) {
         if (busy) return
         busy = true
-        scope.launch {
+        // برگرداندن هم نوشتن مهم است؛ نباید با ترک صفحه لغو شود.
+        container.appScope.launch {
             try {
                 container.stock.revertStockTake(id)
                 showMessage(Fa.stocktake.reverted)
@@ -327,6 +354,24 @@ fun StockTakeScreen(onBack: () -> Unit) {
         }
     }
 
+    // نوار پایین و دکمهٔ برگشتِ سرصفحه هم از همین قرارداد مشترک می‌پرسند:
+    // تا کار در جریان است خروج نیست، و با شمارش ذخیره‌نشده اول «دور بیندازم؟».
+    val leaveGuard = LocalScreenGuard.current
+    BindScreenGuard(
+        guard = leaveGuard,
+        dirty = hasPendingCounts,
+        busy = busy,
+        dirtyTitle = Fa.stocktake.discardTitle,
+        dirtyBody = Fa.stocktake.discardBody,
+        discardLabel = Fa.stocktake.discard,
+        keepLabel = Fa.stocktake.keepCounting,
+        onDiscard = {
+            counts.clear()
+            resumeId = null
+            container.drafts.clear()
+        },
+    )
+
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(modifier = Modifier.weight(1f)) {
             item {
@@ -334,7 +379,23 @@ fun StockTakeScreen(onBack: () -> Unit) {
                     title = Fa.stocktake.title,
                     subtitle = if (resumeId != null) Fa.stocktake.resume else Fa.stocktake.applyHint,
                     onBack = { requestBack() },
-                    action = { OutlinedButton(onClick = { scanOpen = true }) { Text(Fa.scan.button) } },
+                    action = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { if (!busy) scanOpen = true },
+                                enabled = !busy,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) { Text(Fa.scan.button) }
+                            OutlinedButton(
+                                onClick = { if (!busy) historyOpen = true },
+                                enabled = !busy,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) { Text(Fa.stocktake.historyShort) }
+                        }
+                    },
                 )
             }
 
@@ -345,6 +406,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
                     selected = locationId,
                     onSelect = { requestLocation(it) },
                     modifier = Modifier.padding(horizontal = 12.dp),
+                    enabled = !busy,
                 )
             }
 
@@ -376,50 +438,12 @@ fun StockTakeScreen(onBack: () -> Unit) {
                         onValueChange = { counts[product.id] = it },
                         label = { Text(Fa.stocktake.counted) },
                         isError = text.isNotBlank() && (parsed == null || parsed < 0),
+                        enabled = !busy,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         textStyle = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.width(120.dp),
                     )
-                }
-            }
-
-            item { SectionTitle(Fa.stocktake.history, Modifier.padding(horizontal = 12.dp)) }
-            if (stockTakes.isEmpty()) {
-                item { EmptyState(Fa.stocktake.historyEmpty) }
-            }
-            items(stockTakes, key = { it.id }) { take ->
-                Panel(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                locations.firstOrNull { it.id == take.locationId }?.name ?: Fa.common.unknown,
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            Text(
-                                formatJalali(take.appliedAt ?: take.updatedAt) + " · " + when (take.status) {
-                                    StockTakeStatus.Applied -> Fa.stocktake.statusApplied
-                                    StockTakeStatus.Open -> Fa.stocktake.statusOpen
-                                    StockTakeStatus.Cancelled -> Fa.stocktake.statusCancelled
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        when (take.status) {
-                            StockTakeStatus.Applied -> OutlinedButton(
-                                enabled = !busy,
-                                onClick = { revertId = take.id },
-                            ) { Text(Fa.stocktake.revert) }
-                            // جلسهٔ نیمه‌کاره (برگردانده‌شده) را همین‌جا می‌شود ادامه داد:
-                            // مکان و شمارش‌های قبلی‌اش برمی‌گردند و دوباره ثبت می‌شود.
-                            StockTakeStatus.Open -> OutlinedButton(
-                                enabled = !busy,
-                                onClick = { requestResume(take) },
-                            ) { Text(Fa.stocktake.resume) }
-                            StockTakeStatus.Cancelled -> Unit
-                        }
-                    }
                 }
             }
         }
@@ -483,7 +507,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
             text = {
                 Column {
                     Text(
-                        "${target.code} · ${Fa.movements.pieces} در این مکان: ${formatNumber(atLocation[target.id] ?: 0)}",
+                        "${target.code} · ${Fa.movements.pieces} ${Fa.stocktake.atLocation}: ${formatNumber(atLocation[target.id] ?: 0)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -503,16 +527,23 @@ fun StockTakeScreen(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(8.dp))
-                    NumberField(Fa.stocktake.counted, scanCount, { scanCount = it })
+                    NumberField(
+                        Fa.stocktake.counted,
+                        scanCount,
+                        { if (!busy) scanCount = it },
+                        enabled = !busy,
+                    )
                     Spacer(Modifier.height(8.dp))
                     Row {
                         OutlinedButton(
+                            enabled = !busy,
                             onClick = { scanCount = maxOf(0, (parseIntegerInput(scanCount) ?: 0) - 1).toString() },
-                        ) { Text("−۱") }
+                        ) { Text(Fa.common.minusOne) }
                         Spacer(Modifier.width(8.dp))
                         OutlinedButton(
+                            enabled = !busy,
                             onClick = { scanCount = ((parseIntegerInput(scanCount) ?: 0) + 1).toString() },
-                        ) { Text("+۱") }
+                        ) { Text(Fa.common.plusOne) }
                     }
                 }
             },
@@ -601,6 +632,68 @@ fun StockTakeScreen(onBack: () -> Unit) {
                 ) { Text(Fa.stocktake.revert) }
             },
             dismissButton = { TextButton(onClick = { revertId = null }) { Text(Fa.common.cancel) } },
+        )
+    }
+
+    // تاریخچه زیر فهرست ۵٬۰۰۰ کالایی عملاً دست‌نیافتنی بود؛ حالا از سرصفحه
+    // باز می‌شود و همان‌جا می‌شود برگرداند یا جلسهٔ نیمه‌کاره را ادامه داد.
+    if (historyOpen) {
+        AlertDialog(
+            onDismissRequest = { historyOpen = false },
+            title = { Text(Fa.stocktake.history) },
+            text = {
+                if (stockTakes.isEmpty()) {
+                    Text(Fa.stocktake.historyEmpty)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        stockTakes.forEach { take ->
+                            Panel(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                Column {
+                                    Text(
+                                        locations.firstOrNull { it.id == take.locationId }?.name ?: Fa.common.unknown,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Text(
+                                        formatJalali(take.appliedAt ?: take.updatedAt) + " · " + when (take.status) {
+                                            StockTakeStatus.Applied -> Fa.stocktake.statusApplied
+                                            StockTakeStatus.Open -> Fa.stocktake.statusOpen
+                                            StockTakeStatus.Cancelled -> Fa.stocktake.statusCancelled
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    when (take.status) {
+                                        StockTakeStatus.Applied -> OutlinedButton(
+                                            enabled = !busy,
+                                            onClick = {
+                                                historyOpen = false
+                                                revertId = take.id
+                                            },
+                                        ) { Text(Fa.stocktake.revert) }
+                                        // جلسهٔ نیمه‌کاره (برگردانده‌شده) را همین‌جا می‌شود ادامه داد:
+                                        // مکان و شمارش‌های قبلی‌اش برمی‌گردند و دوباره ثبت می‌شود.
+                                        StockTakeStatus.Open -> OutlinedButton(
+                                            enabled = !busy,
+                                            onClick = {
+                                                historyOpen = false
+                                                requestResume(take)
+                                            },
+                                        ) { Text(Fa.stocktake.resume) }
+                                        StockTakeStatus.Cancelled -> Unit
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { historyOpen = false }) { Text(Fa.common.ok) }
+            },
         )
     }
 }

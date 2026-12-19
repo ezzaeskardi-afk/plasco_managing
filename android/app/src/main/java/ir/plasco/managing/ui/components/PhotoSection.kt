@@ -67,6 +67,7 @@ fun PhotoSection(
     cleared: Boolean,
     onCleared: () -> Unit,
     onMessage: (String) -> Unit,
+    enabled: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -80,6 +81,18 @@ fun PhotoSection(
 
     LaunchedEffect(pending) {
         pendingPreview = if (pending == null) null else withContext(Dispatchers.Default) { PhotoCodec.preview(pending) }
+    }
+
+    // فایل‌های دوربینِ رهاشده (مثلاً kill شدن برنامه وسط گرفتن عکس) در کش
+    // جمع نشوند؛ فایل‌های تازه دست نمی‌خورند تا چرخش حین دوربین آسیب نبیند.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            val dir = java.io.File(context.cacheDir, "camera")
+            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < cutoff) file.delete()
+            }
+        }
     }
 
     // هر عکسی که خوانده نشود، به فرم راه پیدا نمی‌کند.
@@ -165,7 +178,7 @@ fun PhotoSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { chooserOpen = true }) {
+            OutlinedButton(enabled = enabled, onClick = { chooserOpen = true }) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text(Fa.photos.add)
@@ -173,6 +186,7 @@ fun PhotoSection(
             if (preview != null) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
+                    enabled = enabled,
                     onClick = {
                         // عکسِ انتخاب‌شده ولی ذخیره‌نشده فقط از فرم برداشته می‌شود.
                         if (pending != null) onPending(null) else confirmRemove = true
@@ -201,13 +215,13 @@ fun PhotoSection(
             title = { Text(Fa.photos.add) },
             text = { Text(Fa.photos.chooseBody) },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = enabled, onClick = {
                     chooserOpen = false
                     gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }) { Text(Fa.photos.gallery) }
             },
             dismissButton = {
-                TextButton(onClick = {
+                TextButton(enabled = enabled, onClick = {
                     chooserOpen = false
                     val file = newCameraFile(context)
                     cameraFile = file
@@ -235,12 +249,12 @@ fun PhotoSection(
             title = { Text(Fa.photos.remove) },
             text = { Text(Fa.photos.removeConfirm) },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = enabled, onClick = {
                     confirmRemove = false
                     onCleared()
                 }) { Text(Fa.common.delete) }
             },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(Fa.common.cancel) } },
+            dismissButton = { TextButton(enabled = enabled, onClick = { confirmRemove = false }) { Text(Fa.common.cancel) } },
         )
     }
 }

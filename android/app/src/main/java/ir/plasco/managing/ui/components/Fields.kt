@@ -36,6 +36,7 @@ fun NumberField(
     singleLine: Boolean = true,
     groupThousands: Boolean = false,
     suffix: String? = null,
+    enabled: Boolean = true,
 ) {
     val keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number)
     val supportingText: (@Composable () -> Unit)? = supporting?.let { text -> { Text(text) } }
@@ -57,6 +58,7 @@ fun NumberField(
             singleLine = singleLine,
             supportingText = supportingText,
             suffix = suffixSlot,
+            enabled = enabled,
             keyboardOptions = keyboardOptions,
             textStyle = MaterialTheme.typography.bodyLarge,
             modifier = modifier.fillMaxWidth(),
@@ -88,6 +90,7 @@ fun NumberField(
         singleLine = singleLine,
         supportingText = supportingText,
         suffix = suffixSlot,
+        enabled = enabled,
         keyboardOptions = keyboardOptions,
         textStyle = MaterialTheme.typography.bodyLarge,
         modifier = modifier.fillMaxWidth(),
@@ -101,6 +104,7 @@ fun TextField(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     supporting: String? = null,
+    enabled: Boolean = true,
 ) {
     OutlinedTextField(
         value = value,
@@ -108,6 +112,7 @@ fun TextField(
         label = { Text(label) },
         singleLine = true,
         supportingText = supporting?.let { { Text(it) } },
+        enabled = enabled,
         textStyle = MaterialTheme.typography.bodyLarge,
         modifier = modifier.fillMaxWidth(),
     )

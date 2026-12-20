@@ -39,6 +39,7 @@ import ir.plasco.managing.domain.findProductByBarcode
 import ir.plasco.managing.domain.displayProductName
 import ir.plasco.managing.domain.formatNumber
 import ir.plasco.managing.domain.parseIntegerInput
+import ir.plasco.managing.domain.parseQtyInput
 import ir.plasco.managing.model.MovementType
 import ir.plasco.managing.model.Product
 import ir.plasco.managing.ui.BindScreenGuard
@@ -250,8 +251,8 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
         // «اصلاح» تعدادِ «درست» می‌گیرد نه تعداد حرکت: تفاوتش با موجودی همین
         // مکان همین‌جا حساب می‌شود (همان «تعداد درست» نسخهٔ وب).
         if (action == Action.Adjust) {
-            val target = parseIntegerInput(targetQty)
-            if (target == null || target < 0) {
+            val target = parseQtyInput(targetQty)
+            if (target == null) {
                 showMessage(Fa.movements.enterQty)
                 return
             }

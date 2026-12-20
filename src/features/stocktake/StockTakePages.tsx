@@ -16,7 +16,7 @@ import { db } from '@/db/dexie';
 import type { ID, Product, StockTake, StockTakeItem } from '@/db/types';
 import { matchProductByBarcode } from '@/domain/barcode';
 import { displayProductName, formatJalali, formatQty } from '@/domain/format';
-import { clampInt, parseIntegerInput } from '@/domain/numbers';
+import { clampInt, MAX_QTY, parseIntegerInput } from '@/domain/numbers';
 import { buildSearchIndex, searchIndex } from '@/domain/search';
 import { fa } from '@/i18n/fa';
 import { MoneyText } from '@/components/common/Kpi';
@@ -162,6 +162,13 @@ export function StockTakeCountPage() {
     () => new Map((items ?? []).map((item) => [item.productId, item])),
     [items],
   );
+  // Counted rows whose product was later deleted stay in the session history
+  // but no longer count toward progress or the listed products.
+  const liveProductIds = useMemo(() => new Set((products ?? []).map((p) => p.id)), [products]);
+  const countedLive = useMemo(
+    () => Array.from(countedMap.keys()).filter((productId) => liveProductIds.has(productId)).length,
+    [countedMap, liveProductIds],
+  );
 
   // One pass over the levels: later lookups must never scan the whole table.
   const levelIndex = useMemo(() => {
@@ -270,7 +277,7 @@ export function StockTakeCountPage() {
     if (saving) return;
     setSaving(true);
     try {
-      await upsertCount(productId, clampInt(counted, 0, 9_999_999));
+      await upsertCount(productId, clampInt(counted, 0, MAX_QTY));
       setOpenId(null);
       setDraft('');
     } finally {
@@ -341,7 +348,7 @@ export function StockTakeCountPage() {
         return;
       }
       // Same sane ceiling the phone's Int input implicitly has.
-      await upsertCount(target.id, clampInt(parsed, 0, 9_999_999));
+      await upsertCount(target.id, clampInt(parsed, 0, MAX_QTY));
       if (openId === target.id) {
         setOpenId(null);
         setDraft('');
@@ -358,7 +365,7 @@ export function StockTakeCountPage() {
 
   // Same «−۱ / +۱» steppers as the phone's scan dialog; the minus clamps at zero.
   const bumpScan = (delta: number) => {
-    const value = Math.max(0, (parseIntegerInput(scanDraft) ?? 0) + delta);
+    const value = Math.min(MAX_QTY, Math.max(0, (parseIntegerInput(scanDraft) ?? 0) + delta));
     setScanDraft(String(value));
   };
 
@@ -377,13 +384,15 @@ export function StockTakeCountPage() {
     <div className="mx-auto max-w-[860px] pb-10">
       <div className="mb-3">
         <p className="text-crate">
-          {fa.stocktake.progress}: <span className="tnum font-bold text-ink">{formatQty(countedMap.size)}</span> /{' '}
+          {fa.stocktake.progress}: <span className="tnum font-bold text-ink">{formatQty(countedLive)}</span> /{' '}
           <span className="tnum">{formatQty(products?.length ?? 0)}</span>
         </p>
         <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-frost">
           <div
             className="h-full rounded-full bg-basin"
-            style={{ width: `${((countedMap.size / Math.max(1, products?.length ?? 1)) * 100).toFixed(1)}%` }}
+            style={{
+              width: `${Math.min(100, (countedLive / Math.max(1, products?.length ?? 1)) * 100).toFixed(1)}%`,
+            }}
           />
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeFa, normalizeTokens, toLatinDigits, toPersianDigits } from './normalizeFa';
-import { parseIntegerInput, parseNumberInput } from './numbers';
+import { MAX_QTY, parseIntegerInput, parseNumberInput } from './numbers';
 import { compactParts, displayProductName, formatCompact, formatMoney, formatNumber } from './format';
 import {
   describePieces,
@@ -171,6 +171,13 @@ describe('cartonPieces', () => {
   it('rounds and clamps junk to safe values', () => {
     expect(cartonPieces(NaN, 24, -3)).toBe(0);
     expect(cartonPieces(1.4, 10, 2.5)).toBe(13);
+  });
+
+  it('caps totals at the shared quantity ceiling like Android', () => {
+    expect(cartonPieces(10_000_000, 24, 0)).toBe(MAX_QTY);
+    expect(cartonPieces(Number.MAX_SAFE_INTEGER, 24, 5)).toBe(MAX_QTY);
+    expect(openingPiecesFor('warehouse', 10_000_000, 0, 12)).toBe(MAX_QTY);
+    expect(openingPiecesFor('shop', 0, 20_000_000, 12)).toBe(MAX_QTY);
   });
 });
 

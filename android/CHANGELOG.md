@@ -6,6 +6,22 @@
 
 ---
 
+## ۲٫۱٫۶ — کد ۲۸
+
+**سقف مشترک تعداد، حساب سرریزناپذیر موجودی اندروید، زمان اصلی تعارض بارکد، تاریخچهٔ درست قیمت و محافظ‌های شمارش**
+
+- **سقف مشترک تعداد (`MAX_QTY = 9_999_999`):** ثابت `MAX_QTY` در `src/domain/numbers.ts` اضافه شد و `piecesFrom`/`cartonPieces`/`openingPiecesFor` در `src/domain/units.ts` و `piecesFrom`/`cartonPieces`/`openingPiecesFor` در `domain/Units.kt` خروجی را روی همین سقف می‌بندند؛ محاسبهٔ اندروید در `Long` انجام می‌شود تا ضرب `Int×Int` سرریز نکند. در اندروید `parseQtyInput` (`domain/Numbers.kt`) مثل `clampInt` وب هر مقدار معتبر بزرگ‌تر از سقف را به `MAX_QTY` می‌بندد و منفی/نامعتبر را رد می‌کند؛ فرم حرکت (تعدیل)، شمارش انبار و استپرهای اسکن `StockTakeScreen` از آن استفاده می‌کنند و در وب هدف تعدیل `StockOpPage`، ورودی شمارش و استپر اسکن `StockTakePages` با `MAX_QTY` بسته می‌شوند.
+- **ایمپورت:** `importer.ts` ردیفی را که ستون «موجودی» آن از `MAX_QTY` بیشتر باشد با پیام «موجودی بیشتر از ۹٬۹۹۹٬۹۹۹ عدد نمی‌شود.» خطای ردیف می‌کند.
+- **حساب امن موجودی اندروید:** `StockRepo` جمع موجودی حرکت را در `Long` حساب می‌کند و در صورت عبور از `Int.MAX_VALUE` استثنای `StockOverflowException` می‌دهد که در `messageFor` به پیام `Fa.movements.stockOverflow` («موجودی این مکان از حد مجاز بیشتر می‌شود.») نگاشت می‌شود؛ `rebuildStockLevels` هم جمع‌ها را در `Long` نگه می‌دارد و سرریز را پیش از نوشتن در `stockLevels` رد می‌کند. در `domain/Stock.kt` جمع موجودی هر کالا (`productTotals`) و جمع‌های `valuate` در `Long`/جمع اشباعی انجام می‌شوند تا از سرریز منفی یا صفر شدن قطعات جلوگیری شود.
+- **تعارض بارکد قطعی:** `resolveBarcodeConflicts` در وب (`src/db/backup.ts`) و اندروید (`domain/BarcodeConflicts.kt`) زمان `updatedAt` مدعیان را پیش از بالا بردن بازندگان عکس‌برداری می‌کنند؛ نتیجه دیگر به ترتیب پیمایش بارکدها وابسته نیست و دو نسخه یکسان رفتار می‌کنند.
+- **تاریخچهٔ قیمت (`diffPrices`):** در `src/db/priceHistory.ts` مقدار صریح `undefined` برای قیمت خرید/فروش «بدون تغییر» است (هم‌راستا با `updateProduct` که مقدار قبلی را نگه می‌دارد)؛ فقط `wholesalePrice` با `undefined` پاک می‌شود. دیگر ردیف تاریخچهٔ نادرست «پاک‌شدن به صفر» ثبت نمی‌شود.
+- **شمارش انبار (وب):** شمارنده و نوار پیشرفت فقط ردیف‌های کالاهای زنده را می‌شمارند (ردیف کالای حذف‌شده در تاریخچه می‌ماند ولی پیشرفت را بالا نمی‌برد) و عرض نوار پیشرفت روی ۱۰۰٪ سقف دارد.
+- **قالب‌بندی اعداد اندروید:** `formatNumber`، `compactParts`، `splitPieces` و `decimalText` در برابر `Long.MIN_VALUE`/`Int.MIN_VALUE` و نمایش علمی مقاوم شدند؛ `formatNumber(Long.MIN_VALUE)` علامت منفی را نگه می‌دارد، `splitPieces(Int.MIN_VALUE, …)` در `Long` تقسیم می‌کند و اعداد اعشاری بزرگ با `BigDecimal.toPlainString` نوشته می‌شوند.
+- **بررسی:** وب `npm run verify` سبز با **۲۳۲ تست / ۲۴ فایل** (`domain.test.ts`، `db.test.ts`، `backup.test.ts` و `importer.test.ts` آزمون‌های تازه گرفتند)؛ اندروید `testDebugUnitTest lintDebug assembleRelease bundleRelease` سبز با **۷۶ تست / ۱۴ فایل**، ۰ خطا و همان ۳ هشدار عمدی lint (`ChromeOsAbiSupport`، دو `UseKtx`).
+- **فایل‌ها:** `plasco-managing-2.1.6.apk` (**۱۲٬۰۳۴٬۴۶۸** بایت، SHA-256 `F4C1642D3FE58ADC1D0FF7BA472AD7131A13CE3139108E3900B13AC11DB1B567`) و `plasco-managing-2.1.6.aab` (**۱۱٬۲۱۷٬۱۴۶** بایت، SHA-256 `D635C0D53E7ECA477B226E67F0B19615C179C7C8A91AB5D0561D4AB6AA1E6D11`) با همان کلید V2 (`8c4e4b0b688ceb4511f34affc59d1678df96a9ed432e0362eace2433871db61f`)، `versionCode 28` / `versionName 2.1.6`، فقط `arm64-v8a`/`armeabi-v7a`، مجوزها فقط `CAMERA`، `ACCESS_NETWORK_STATE` و مجوز dynamic-receiver (`INTERNET` غایب) و `assets/dexopt/baseline.prof` (۹٬۷۲۹ بایت) سر جایش.
+
+---
+
 ## ۲٫۱٫۵ — کد ۲۷
 
 **محافظ یکپارچهٔ خروج/کار در جریان، انتقال نوشتن‌های مهم به scope برنامه، پیش‌نویس عکس روی دیسک و تاریخچهٔ شمارش در سرصفحه**

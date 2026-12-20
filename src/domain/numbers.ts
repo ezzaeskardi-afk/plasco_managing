@@ -53,6 +53,9 @@ export function clampInt(value: number, min: number, max: number): number {
   return Math.min(Math.max(Math.round(value), min), max);
 }
 
+/** Shared business ceiling for any stock quantity (packs, pieces, counts). Mirrored by Android's `MAX_QTY`. */
+export const MAX_QTY = 9_999_999;
+
 export function isInt(value: number): boolean {
   return Number.isFinite(value) && Number.isInteger(value);
 }

@@ -616,6 +616,7 @@ async function resolveBarcodeConflicts(target: PlascoDb): Promise<number> {
   const products = (await target.products.toArray()).filter((row) => !row.deletedAt);
   const sorted = [...products].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const updates = new Map<ID, Product>();
+  const originalAt = new Map(products.map((row) => [row.id, row.updatedAt ?? 0]));
   let conflicts = 0;
 
   for (const product of sorted) {
@@ -639,7 +640,9 @@ async function resolveBarcodeConflicts(target: PlascoDb): Promise<number> {
 
   for (const [barcode, claimants] of claims) {
     if (claimants.length < 2) continue;
-    const maxAt = Math.max(...claimants.map((row) => row.updatedAt ?? 0));
+    // Snapshot timestamps before any loser is bumped so the result does not
+    // depend on barcode iteration order; Android follows the same rule.
+    const maxAt = Math.max(...claimants.map((row) => originalAt.get(row.id) ?? 0));
     for (const loser of claimants.slice(1)) {
       const row = updates.get(loser.id) ?? { ...loser, barcodes: [...loser.barcodes] };
       const before = row.barcodes.length;

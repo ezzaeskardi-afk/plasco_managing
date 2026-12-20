@@ -296,6 +296,41 @@ describe('backup and restore', () => {
     expect((await db.products.get('bbb'))?.updatedAt).toBe(at + 11);
   });
 
+  it('snapshots claimant timestamps before bumping losers, matching Android', async () => {
+    const row = (id: string, barcodes: string[], updatedAt: number) => ({
+      id,
+      code: `P-${id}`,
+      name: id,
+      nameN: id,
+      barcodes,
+      packLabel: 'کارتن',
+      packSize: 1,
+      buyPrice: 1,
+      retailPrice: 2,
+      active: true,
+      createdAt: 1,
+      updatedAt,
+    });
+    await db.products.bulkPut([
+      row('aaa', ['X'], 1_000),
+      row('bbb', ['X', 'Y'], 1),
+      row('ccc', ['Y'], 2),
+    ]);
+    await restoreBackup(
+      zipData({ schemaVersion: SCHEMA_VERSION, exportedAt: Date.now(), tables: emptyTables() }),
+      'merge',
+      db,
+    );
+
+    // b loses X to a (1000), then c loses Y to b using b's ORIGINAL stamp (1),
+    // so c is bumped above 2, not above b's new 1001. Android runs the same rule.
+    expect((await db.products.get('aaa'))?.updatedAt).toBe(1_000);
+    expect((await db.products.get('bbb'))?.updatedAt).toBe(1_001);
+    expect((await db.products.get('ccc'))?.updatedAt).toBe(3);
+    expect((await db.products.get('bbb'))?.barcodes).toEqual(['Y']);
+    expect((await db.products.get('ccc'))?.barcodes).toEqual([]);
+  });
+
   it('does not let a skipped incoming row reserve a code', async () => {
     const a = await createProduct({ name: 'الف', buyPrice: 1_000, retailPrice: 2_000 }, db);
     const b = await createProduct({ name: 'ب', buyPrice: 1_000, retailPrice: 2_000 }, db);

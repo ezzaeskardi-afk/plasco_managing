@@ -1,5 +1,6 @@
 /** Pack helpers - AGENTS.md section 6: storage is always pieces. */
 import { normalizeFa } from './normalizeFa';
+import { MAX_QTY } from './numbers';
 
 export interface PacksAndPieces {
   packs: number;
@@ -11,7 +12,7 @@ export function piecesFrom(packs: number, pieces: number, packSize: number): num
   const size = Number.isFinite(packSize) && packSize >= 1 ? Math.round(packSize) : 1;
   const p = Number.isFinite(packs) ? Math.round(packs) : 0;
   const q = Number.isFinite(pieces) ? Math.round(pieces) : 0;
-  return p * size + q;
+  return Math.min(MAX_QTY, p * size + q);
 }
 
 /**
@@ -32,7 +33,8 @@ export function cartonPieces(cartons: number, perCarton: number, pieces: number)
   const c = Number.isFinite(cartons) ? Math.max(0, Math.round(cartons)) : 0;
   const s = Number.isFinite(perCarton) ? Math.max(0, Math.round(perCarton)) : 0;
   const p = Number.isFinite(pieces) ? Math.max(0, Math.round(pieces)) : 0;
-  return c * s + p;
+  // Same business ceiling as Android's `cartonPieces`; Infinity also lands here.
+  return Math.min(MAX_QTY, c * s + p);
 }
 
 /**

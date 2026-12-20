@@ -27,6 +27,9 @@ class MovementNotFoundException(val movementId: ID) : Exception("MovementNotFoun
 
 class MovementQtyMustBeNonZero : Exception("MovementQtyMustBeNonZero")
 
+/** Adding the movement would push a shelf above the Int range Android stores quantities in. */
+class StockOverflowException : Exception("StockOverflow")
+
 data class MovementInput(
     val productId: ID,
     val locationId: ID,
@@ -267,8 +270,11 @@ class StockRepo(private val helper: PlascoDb, private val hub: DataHub) {
             updatedAt = now,
         )
         val current = existing?.qty ?: 0
-        val next = current + input.qty
+        // Long arithmetic: Int addition wraps negative near the ceiling, which
+        // used to masquerade as "insufficient stock".
+        val next = current.toLong() + input.qty.toLong()
         if (next < 0) throw InsufficientStockException(input.productId, input.locationId, current, input.qty)
+        if (next > Int.MAX_VALUE) throw StockOverflowException()
 
         db.insertOrThrow(
             "movements",
@@ -295,7 +301,7 @@ class StockRepo(private val helper: PlascoDb, private val hub: DataHub) {
             ContentValues().apply {
                 put("productId", input.productId)
                 put("locationId", input.locationId)
-                put("qty", next)
+                put("qty", next.toInt())
                 put("bin", existing?.bin)
                 put("updatedAt", now)
             },
@@ -344,19 +350,21 @@ class StockRepo(private val helper: PlascoDb, private val hub: DataHub) {
         }
         db.delete("stockLevels", null, null)
 
-        val totals = LinkedHashMap<Pair<ID, ID>, Int>()
+        val totals = LinkedHashMap<Pair<ID, ID>, Long>()
         db.rawQuery("SELECT productId, locationId, qty FROM movements ORDER BY at ASC, createdAt ASC", null).use { cursor ->
             while (cursor.moveToNext()) {
                 val key = cursor.text("productId") to cursor.text("locationId")
-                val qty = cursor.getInt(cursor.getColumnIndexOrThrow("qty"))
-                totals[key] = (totals[key] ?: 0) + qty
+                val qty = cursor.getLong(cursor.getColumnIndexOrThrow("qty"))
+                totals[key] = (totals[key] ?: 0L) + qty
             }
         }
         val now = System.currentTimeMillis()
         var written = 0
-        for ((key, qty) in totals) {
+        for ((key, total) in totals) {
             // ردیف صفرِ بی‌سابقه ساخته نمی‌شود (مثل نسخهٔ وب).
-            if (qty == 0 && !bins.containsKey(key)) continue
+            if (total == 0L && !bins.containsKey(key)) continue
+            if (total < Int.MIN_VALUE.toLong() || total > Int.MAX_VALUE.toLong()) throw StockOverflowException()
+            val qty = total.toInt()
             db.insertWithOnConflict(
                 "stockLevels",
                 null,

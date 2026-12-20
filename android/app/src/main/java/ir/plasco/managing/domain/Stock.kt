@@ -32,15 +32,21 @@ fun stackLevel(total: Int, minStock: Int?): Int {
     }
 }
 
-/** مجموع موجودی هر کالا در همهٔ مکان‌ها. */
+/** مجموع موجودی هر کالا در همهٔ مکان‌ها؛ جمع در Long است تا از سرریز Int منفی نشود. */
 fun productTotals(levels: List<StockLevel>): Map<ID, Int> {
-    val totals = HashMap<ID, Int>()
+    val totals = HashMap<ID, Long>()
     for (level in levels) {
         if (level.qty == 0) continue
-        totals[level.productId] = (totals[level.productId] ?: 0) + level.qty
+        totals[level.productId] = (totals[level.productId] ?: 0L) + level.qty.toLong()
     }
-    return totals
+    return totals.mapValues { (_, total) ->
+        total.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+    }
 }
+
+/** جمع اشباعی تعدادها؛ سقف مدل Int اندروید، بدون منفی‌شدن از سرریز. */
+private fun saturatingAdd(a: Int, b: Int): Int =
+    (a.toLong() + b.toLong()).coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
 
 data class GroupValuation(
     val id: ID,
@@ -83,7 +89,7 @@ fun valuate(products: List<Product>, levels: List<StockLevel>): ValuationSummary
 fun valuate(products: List<Product>, levels: List<StockLevel>, totals: Map<ID, Int>): ValuationSummary {
     val active = products.filter { it.active && it.deletedAt == null }
     val activeById: Map<ID, Product> = active.associateBy { it.id }
-    var pieces = 0
+    var pieces = 0L
     var skuCount = 0
     var productCount = 0
     var cost = 0L
@@ -93,7 +99,7 @@ fun valuate(products: List<Product>, levels: List<StockLevel>, totals: Map<ID, I
         val total = maxOf(0, totals[product.id] ?: 0)
         if (total <= 0) continue
         skuCount += 1
-        pieces += total
+        pieces += total.toLong()
         cost += total.toLong() * product.buyPrice
         retail += total.toLong() * product.retailPrice
     }
@@ -107,7 +113,7 @@ fun valuate(products: List<Product>, levels: List<StockLevel>, totals: Map<ID, I
         val product = activeById[level.productId] ?: continue
         val current = locationAcc[level.locationId] ?: GroupValuation(level.locationId)
         locationAcc[level.locationId] = current.copy(
-            pieces = current.pieces + level.qty,
+            pieces = saturatingAdd(current.pieces, level.qty),
             skuCount = current.skuCount + 1,
             cost = current.cost + level.qty.toLong() * product.buyPrice,
             retail = current.retail + level.qty.toLong() * product.retailPrice,
@@ -125,7 +131,7 @@ fun valuate(products: List<Product>, levels: List<StockLevel>, totals: Map<ID, I
         product.brandId?.takeIf { it.isNotEmpty() }?.let { brandId ->
             val current = brandAcc[brandId] ?: GroupValuation(brandId)
             brandAcc[brandId] = current.copy(
-                pieces = current.pieces + total,
+                pieces = saturatingAdd(current.pieces, total),
                 skuCount = current.skuCount + 1,
                 cost = current.cost + costShare,
                 retail = current.retail + retailShare,
@@ -134,7 +140,7 @@ fun valuate(products: List<Product>, levels: List<StockLevel>, totals: Map<ID, I
         product.categoryId?.takeIf { it.isNotEmpty() }?.let { categoryId ->
             val current = categoryAcc[categoryId] ?: GroupValuation(categoryId)
             categoryAcc[categoryId] = current.copy(
-                pieces = current.pieces + total,
+                pieces = saturatingAdd(current.pieces, total),
                 skuCount = current.skuCount + 1,
                 cost = current.cost + costShare,
                 retail = current.retail + retailShare,
@@ -143,7 +149,7 @@ fun valuate(products: List<Product>, levels: List<StockLevel>, totals: Map<ID, I
     }
 
     return ValuationSummary(
-        pieces = pieces,
+        pieces = pieces.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
         skuCount = skuCount,
         productCount = productCount,
         cost = cost,

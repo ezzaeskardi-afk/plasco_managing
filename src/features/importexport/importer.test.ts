@@ -173,6 +173,17 @@ describe('commitRows', () => {
     expect(await db.stockLevels.count()).toBe(0);
   });
 
+  it('rejects an imported quantity above the shared ceiling', async () => {
+    const context = await buildContext(db);
+    const prepared = prepareRows(
+      [{ نام: 'کالای بزرگ', موجودی: '10000000' }],
+      { name: 'نام', quantity: 'موجودی' },
+      context,
+    );
+    expect(prepared[0]?.action).toBe('error');
+    expect(prepared[0]?.reason).toContain('۹٬۹۹۹٬۹۹۹');
+  });
+
   it('creates new products with defaults and their opening quantity', async () => {
     const locations = await listLocations(db);
     const context = await buildContext(db);

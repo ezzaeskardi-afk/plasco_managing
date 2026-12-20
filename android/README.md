@@ -716,6 +716,39 @@ adb install -r app/build/outputs/apk/release/app-release.apk
   `INTERNET` غایب (فقط `CAMERA`، `ACCESS_NETWORK_STATE` و مجوز dynamic-receiver) و
   `assets/dexopt/baseline.prof` (۹٬۷۳۹ بایت) سر جایش.
 
+### آزمایش دور بیست‌وچهارم — انتشار ۲٫۱٫۶ (کد ۲۸): سقف مشترک تعداد، حساب سرریزناپذیر موجودی اندروید، زمان اصلی تعارض بارکد و تاریخچهٔ درست قیمت
+
+- **سقف مشترک تعداد (`MAX_QTY = 9_999_999`):** ثابت `MAX_QTY` در `src/domain/numbers.ts` و
+  `domain/Units.kt` یکی است؛ `piecesFrom`/`cartonPieces`/`openingPiecesFor` در `src/domain/units.ts` و
+  `domain/Units.kt` خروجی را روی سقف می‌بندند و محاسبهٔ اندروید در `Long` انجام می‌شود تا ضرب
+  `Int×Int` سرریز نکند. `parseQtyInput` اندروید (`domain/Numbers.kt`) مقدار معتبر بزرگ‌تر از سقف را
+  به `MAX_QTY` می‌بندد و منفی/نامعتبر را رد می‌کند؛ `MovementScreen` (تعدیل) و `StockTakeScreen`
+  (ورودی شمارش، اعتبارسنجی کادر و استپرهای «−۱/+۱» اسکن) از آن استفاده می‌کنند. در وب
+  `StockOpPage` هدف تعدیل را با `clampInt(..., 0, MAX_QTY)` می‌بندد و `StockTakePages` ورودی
+  شمارش و استپر اسکن را روی `MAX_QTY` نگه می‌دارد. `importer.ts` ردیف با «موجودی» بیش از سقف را
+  با پیام «موجودی بیشتر از ۹٬۹۹۹٬۹۹۹ عدد نمی‌شود.» رد می‌کند.
+- **حساب امن موجودی اندروید:** `StockRepo` موجودی حرکت را در `Long` جمع می‌زند و در صورت عبور از
+  `Int.MAX_VALUE` استثنای `StockOverflowException` می‌دهد که در `messageFor` به
+  `Fa.movements.stockOverflow` («موجودی این مکان از حد مجاز بیشتر می‌شود.») نگاشت می‌شود؛
+  `rebuildStockLevels` هم جمع‌ها را در `Long` نگه می‌دارد و سرریز را پیش از نوشتن در
+  `stockLevels` رد می‌کند. `domain/Stock.kt` جمع هر کالا (`productTotals`) و جمع‌های `valuate` را
+  در `Long`/جمع اشباعی انجام می‌دهد تا سرریز، موجودی را منفی یا قطعات را صفر نشان ندهد.
+- **تعارض بارکد و تاریخچهٔ قیمت:** `resolveBarcodeConflicts` در `src/db/backup.ts` و
+  `domain/BarcodeConflicts.kt` زمان `updatedAt` مدعیان را پیش از بالا بردن بازندگان عکس‌برداری
+  می‌کنند تا نتیجه به ترتیب پیمایش بارکدها وابسته نباشد. `diffPrices` در `src/db/priceHistory.ts`
+  برای `buyPrice`/`retailPrice` مقدار صریح `undefined` را «بدون تغییر» می‌گیرد (مثل
+  `updateProduct` که مقدار قبلی را نگه می‌دارد) و فقط `wholesalePrice` با `undefined` پاک می‌شود.
+- **شمارش وب و قالب‌بندی اندروید:** پیشرفت شمارش وب فقط ردیف‌های کالاهای زنده را می‌شمارد و عرض
+  نوار پیشرفت روی ۱۰۰٪ سقف دارد. `formatNumber(Long.MIN_VALUE)` علامت منفی را حفظ می‌کند،
+  `compactParts`/`decimalText` بدون `-Long.MIN_VALUE` و با `BigDecimal.toPlainString` از نمایش
+  علمی جلوگیری می‌کنند و `splitPieces(Int.MIN_VALUE, …)` در `Long` تقسیم می‌کند.
+- **بررسی:** وب `npm run verify` سبز با **۲۳۲ تست / ۲۴ فایل**؛ اندروید `testDebugUnitTest lintDebug
+  assembleRelease bundleRelease` سبز با **۷۶ تست / ۱۴ فایل**، ۰ خطا و همان ۳ هشدار عمدی lint.
+  APK امضاشدهٔ نهایی **۱۲٬۰۳۴٬۴۶۸** بایتی (SHA-256 `F4C1642D…`) و AAB **۱۱٬۲۱۷٬۱۴۶** بایتی
+  (SHA-256 `D635C0D5…`) با همان کلید V2 (`8c4e4b0b…`)، `versionCode 28` / `versionName 2.1.6`،
+  فقط `arm64-v8a`/`armeabi-v7a`، `INTERNET` غایب و `assets/dexopt/baseline.prof` (۹٬۷۲۹ بایت)
+  سر جایش.
+
 ## نکته‌ها
 
 - تمام رابط راست‌چین است (`LayoutDirection.Rtl`) حتی اگر گوشی انگلیسی باشد.

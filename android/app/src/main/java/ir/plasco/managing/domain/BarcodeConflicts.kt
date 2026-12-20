@@ -22,6 +22,7 @@ data class BarcodeResolution(
 fun resolveBarcodeConflicts(products: List<Product>): BarcodeResolution {
     val live = products.filter { it.deletedAt == null }.sortedBy { it.id }
     val barcodes = live.associate { it.id to it.barcodes.toMutableList() }.toMutableMap()
+    val original = live.associate { it.id to it.updatedAt }
     val stamps = live.associate { it.id to it.updatedAt }.toMutableMap()
     val changed = HashSet<ID>()
     var conflicts = 0
@@ -48,7 +49,9 @@ fun resolveBarcodeConflicts(products: List<Product>): BarcodeResolution {
 
     for ((barcode, claimants) in claims) {
         if (claimants.size < 2) continue
-        val maxAt = claimants.maxOf { stamps.getValue(it) }
+        // Snapshot timestamps before any loser is bumped so the result does not
+        // depend on barcode iteration order; the web follows the same rule.
+        val maxAt = claimants.maxOf { original.getValue(it) }
         // `live` is id-sorted, and claims preserve that order, so the first
         // claimant is always the smallest id.
         for (loser in claimants.drop(1)) {

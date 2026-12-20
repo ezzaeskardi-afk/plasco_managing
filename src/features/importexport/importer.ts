@@ -16,7 +16,7 @@ import {
 import type { Brand, ID, ImportEntry, ImportedProductFields, Location, Product } from '@/db/types';
 import { barcodeKeys } from '@/domain/barcode';
 import { normalizeFa } from '@/domain/normalizeFa';
-import { parseIntegerInput } from '@/domain/numbers';
+import { MAX_QTY, parseIntegerInput } from '@/domain/numbers';
 import { newId } from '@/lib/id';
 
 export const IMPORT_FIELDS = [
@@ -253,6 +253,9 @@ export function prepareRows(
       if (quantityRaw) {
         const parsed = parseOptionalAmount(quantityRaw, FIELD_LABELS.quantity);
         if (parsed.error) return { rowNumber, action: 'error', reason: parsed.error };
+        if (parsed.value != null && parsed.value > MAX_QTY) {
+          return { rowNumber, action: 'error', reason: 'موجودی بیشتر از ۹٬۹۹۹٬۹۹۹ عدد نمی‌شود.' };
+        }
         quantity = parsed.value;
       }
     }

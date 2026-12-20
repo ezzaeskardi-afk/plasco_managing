@@ -14,10 +14,11 @@ export interface PriceDiff {
 /**
  * Pure comparison so the same rule can be tested and reused by bulk updates.
  *
- * A key that is *present but undefined* means "clear this field" (the product
- * form always carries all three price keys), so clearing wholesale logs a
- * change to zero. A key that is absent means "the caller doesn't carry this
- * field at all" (price lists, undo journals) and stays untouched.
+ * Only wholesale can be cleared with an explicit `undefined` (the product form
+ * always carries that key). Buy/retail are never cleared: an explicit
+ * `undefined` there means "no change", matching `updateProduct` storing the
+ * existing value. A missing key always means "the caller doesn't carry this
+ * field" (price lists, undo journals) and stays untouched.
  */
 export function diffPrices(
   previous: { buyPrice: number; retailPrice: number; wholesalePrice?: number },
@@ -25,8 +26,8 @@ export function diffPrices(
 ): PriceDiff[] {
   const diffs: PriceDiff[] = [];
   const pairs: Array<[PriceField, boolean, number | undefined, number | undefined]> = [
-    ['buy', 'buyPrice' in next, previous.buyPrice, next.buyPrice],
-    ['retail', 'retailPrice' in next, previous.retailPrice, next.retailPrice],
+    ['buy', next.buyPrice !== undefined, previous.buyPrice, next.buyPrice],
+    ['retail', next.retailPrice !== undefined, previous.retailPrice, next.retailPrice],
     ['wholesale', 'wholesalePrice' in next, previous.wholesalePrice, next.wholesalePrice],
   ];
   for (const [field, carried, before, after] of pairs) {

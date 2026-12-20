@@ -54,6 +54,17 @@ fun parseIntegerInput(raw: String?): Int? {
     return value.roundToInt()
 }
 
+/**
+ * ورودی تعداد: مثل `parseIntegerInput` ولی هر مقدار معتبرِ بزرگ‌تر از سقف را
+ * به MAX_QTY می‌بندد (همان clampInt نسخهٔ وب) و منفی را نامعتبر می‌داند.
+ */
+fun parseQtyInput(raw: String?): Int? {
+    val value = parseNumberInput(raw) ?: return null
+    if (value.isNaN() || value.isInfinite() || value < 0) return null
+    if (value >= MAX_QTY.toDouble()) return MAX_QTY
+    return value.roundToInt()
+}
+
 fun clampInt(value: Int, min: Int, max: Int): Int = value.coerceIn(min, max)
 
 /** چند رقم در سمت راست مکان‌نما هست (جداکننده‌ها شمرده نمی‌شوند). */

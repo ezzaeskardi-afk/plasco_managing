@@ -163,6 +163,7 @@ object Fa {
         const val undoneMark = "واگردشده"
         const val insufficient = "موجودی این مکان کافی نیست."
         const val insufficientHint = "اینجا {available} عدد هست."
+        const val stockOverflow = "موجودی این مکان از حد مجاز بیشتر می‌شود."
         const val transferSame = "مکان مبدأ و مقصد یکی است."
         const val rebuildHint = "اگر عددی مشکوک است، موجودی‌ها را از روی حرکات بازسازی کن."
         const val rebuild = "بازسازی موجودی‌ها"

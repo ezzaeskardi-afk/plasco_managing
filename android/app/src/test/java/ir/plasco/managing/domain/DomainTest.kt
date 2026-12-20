@@ -5,6 +5,7 @@ import ir.plasco.managing.model.StockLevel
 import ir.plasco.managing.model.StockState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NormalizeFaTest {
@@ -97,6 +98,19 @@ class NumbersTest {
         assertEquals("۹۹۹٫۵ میلیون", formatCompact(999_500_000L))
         // پول Long است و در Int جا نمی‌شود؛ نبودِ این آزمون یک باگ برش را نگه می‌داشت.
         assertEquals("۳٬۰۰۰٬۰۰۰٬۰۰۰ تومان", formatMoney(3_000_000_000L))
+        // Long.MIN_VALUE را نمی‌شود در Long منفی کرد؛ نباید «-» را گم کند.
+        assertEquals("-۹٬۲۲۳٬۳۷۲٬۰۳۶٬۸۵۴٬۷۷۵٬۸۰۸", formatNumber(Long.MIN_VALUE))
+        assertEquals("-۹۲۲۳۳۷۲۰۳۶٫۹ میلیارد", formatCompact(Long.MIN_VALUE))
+    }
+
+    @Test
+    fun `quantity input clamps to the shared ceiling and rejects negatives`() {
+        assertEquals(MAX_QTY, parseQtyInput("9999999"))
+        assertEquals(MAX_QTY, parseQtyInput("10000000"))
+        assertEquals(MAX_QTY, parseQtyInput("999999999999999999999"))
+        assertNull(parseQtyInput("-1"))
+        assertNull(parseQtyInput("سلام"))
+        assertEquals(0, parseQtyInput("0"))
     }
 
     @Test
@@ -114,6 +128,7 @@ class UnitsTest {
     fun `packs and pieces multiply`() {
         assertEquals(34, piecesFrom(3, 4, 10))
         assertEquals(4, piecesFrom(0, 4, 10))
+        assertEquals(MAX_QTY, piecesFrom(Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE))
     }
 
     @Test
@@ -125,6 +140,8 @@ class UnitsTest {
     fun `splitting keeps the sign`() {
         assertEquals(PacksAndPieces(2, 3), splitPieces(23, 10))
         assertEquals(PacksAndPieces(-2, -3), splitPieces(-23, 10))
+        // منفی‌کردن Int.MIN_VALUE در Int سرریز می‌کند؛ تقسیم باید درست بماند.
+        assertEquals(PacksAndPieces(-214748364, -8), splitPieces(Int.MIN_VALUE, 10))
     }
 
     @Test
@@ -296,6 +313,23 @@ class StockTest {
         val summary = valuate(products, levels)
         assertEquals(0, summary.byBrand.size)
         assertEquals(0, summary.byCategory.size)
+    }
+
+    @Test
+    fun `product totals and valuation saturate instead of wrapping negative`() {
+        val levels = listOf(
+            StockLevel("a", "loc-shop", Int.MAX_VALUE, null, 0),
+            StockLevel("a", "loc-warehouse", 5, null, 0),
+            StockLevel("b", "loc-shop", Int.MAX_VALUE, null, 0),
+            StockLevel("b", "loc-warehouse", 5, null, 0),
+        )
+        assertEquals(Int.MAX_VALUE, productTotals(levels)["a"])
+        // جمع قطعات نباید از سرریز منفی یا صفر شود؛ در سقف Int اشباع می‌شود.
+        val summary = valuate(listOf(product("a", buy = 2, retail = 3), product("b")), levels)
+        assertEquals(Int.MAX_VALUE, summary.pieces)
+        assertEquals(Int.MAX_VALUE, summary.byLocation.first().pieces)
+        assertTrue(summary.cost > 0)
+        assertTrue(summary.retail > 0)
     }
 
     @Test

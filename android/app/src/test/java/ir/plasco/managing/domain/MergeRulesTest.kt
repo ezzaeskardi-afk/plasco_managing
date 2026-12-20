@@ -68,6 +68,20 @@ class MergeRulesTest {
     }
 
     @Test
+    fun `conflict timestamps use original stamps regardless of barcode order`() {
+        // a owns X, b loses X and Y, c loses Y. c must be bumped above b's
+        // ORIGINAL 1 (to 3), not b's new 1001. Web follows the same rule.
+        val a = product("aaa", listOf("X"), updatedAt = 1_000)
+        val b = product("bbb", listOf("X", "Y"), updatedAt = 1)
+        val c = product("ccc", listOf("Y"), updatedAt = 2)
+        val resolution = resolveBarcodeConflicts(listOf(c, b, a))
+        assertEquals(listOf("Y"), resolution.barcodes["bbb"])
+        assertEquals(emptyList<String>(), resolution.barcodes["ccc"])
+        assertEquals(1_001L, resolution.updatedAt["bbb"])
+        assertEquals(3L, resolution.updatedAt["ccc"])
+    }
+
+    @Test
     fun `deleted products do not own or lose barcodes`() {
         val deleted = product("a", listOf("111"), deletedAt = 5)
         val live = product("b", listOf("111"))

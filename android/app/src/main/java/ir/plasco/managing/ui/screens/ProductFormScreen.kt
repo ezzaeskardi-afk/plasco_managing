@@ -706,6 +706,7 @@ internal fun messageFor(error: Throwable): String = when {
         if (hint == null) Fa.movements.insufficient else "${Fa.movements.insufficient} $hint"
     }
     error.message?.contains("MovementQtyMustBeNonZero") == true -> Fa.movements.enterQty
+    error.message?.contains("StockOverflow") == true -> Fa.movements.stockOverflow
     error.message?.contains("AlreadyUndone") == true -> Fa.errors.alreadyUndone
     error.message?.contains("TransferSameLocation") == true -> Fa.movements.transferSame
     error.message?.contains("StockTakeEmpty") == true -> Fa.stocktake.nothingCounted

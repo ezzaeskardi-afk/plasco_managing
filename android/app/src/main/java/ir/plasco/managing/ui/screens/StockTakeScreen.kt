@@ -47,11 +47,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.plasco.managing.data.LocationMemory
 import ir.plasco.managing.data.StockTakeDraft
+import ir.plasco.managing.domain.MAX_QTY
 import ir.plasco.managing.domain.displayProductName
 import ir.plasco.managing.domain.findProductByBarcode
 import ir.plasco.managing.domain.formatJalali
 import ir.plasco.managing.domain.formatNumber
-import ir.plasco.managing.domain.parseIntegerInput
+import ir.plasco.managing.domain.parseQtyInput
 import ir.plasco.managing.model.ID
 import ir.plasco.managing.model.Product
 import ir.plasco.managing.model.StockTake
@@ -200,7 +201,7 @@ fun StockTakeScreen(onBack: () -> Unit) {
     val counted by remember(counts) {
         derivedStateOf {
             counts.mapNotNull { (productId, text) ->
-                parseIntegerInput(text)?.takeIf { it >= 0 }?.let { productId to it }
+                parseQtyInput(text)?.let { productId to it }
             }.toMap()
         }
     }
@@ -225,8 +226,8 @@ fun StockTakeScreen(onBack: () -> Unit) {
             if (next) scanOpen = true
             return
         }
-        val parsed = parseIntegerInput(text)
-        if (parsed == null || parsed < 0) {
+        val parsed = parseQtyInput(text)
+        if (parsed == null) {
             showMessage(Fa.stocktake.enterQty)
             return
         }
@@ -432,12 +433,12 @@ fun StockTakeScreen(onBack: () -> Unit) {
                     // مقدار منفی معنادار نیست؛ همان‌جا کادر قرمز می‌شود (وب هم در
                     // «ذخیره» ردش می‌کند) — تا فقط در لحظهٔ «ثبت شمارش» معلوم نشود.
                     val text = counts[product.id].orEmpty()
-                    val parsed = parseIntegerInput(text)
+                    val parsed = parseQtyInput(text)
                     OutlinedTextField(
                         value = text,
                         onValueChange = { counts[product.id] = it },
                         label = { Text(Fa.stocktake.counted) },
-                        isError = text.isNotBlank() && (parsed == null || parsed < 0),
+                        isError = text.isNotBlank() && parsed == null,
                         enabled = !busy,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -537,12 +538,12 @@ fun StockTakeScreen(onBack: () -> Unit) {
                     Row {
                         OutlinedButton(
                             enabled = !busy,
-                            onClick = { scanCount = maxOf(0, (parseIntegerInput(scanCount) ?: 0) - 1).toString() },
+                            onClick = { scanCount = maxOf(0, (parseQtyInput(scanCount) ?: 0) - 1).toString() },
                         ) { Text(Fa.common.minusOne) }
                         Spacer(Modifier.width(8.dp))
                         OutlinedButton(
                             enabled = !busy,
-                            onClick = { scanCount = ((parseIntegerInput(scanCount) ?: 0) + 1).toString() },
+                            onClick = { scanCount = ((parseQtyInput(scanCount) ?: 0) + 1).coerceAtMost(MAX_QTY).toString() },
                         ) { Text(Fa.common.plusOne) }
                     }
                 }

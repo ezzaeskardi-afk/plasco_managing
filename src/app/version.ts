@@ -1,3 +1,3 @@
-export const APP_VERSION = '2.1.5';
+export const APP_VERSION = '2.1.6';
 /** Dexie schema generation; v2 added the import journal (`imports`/`importEntries`). */
 export const SCHEMA_VERSION = 2;

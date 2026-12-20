@@ -6,10 +6,12 @@ data class PacksAndPieces(val packs: Int, val pieces: Int)
 /** سقف تعداد در کل برنامه (هم‌تراز با `clampInt` نسخهٔ وب). */
 const val MAX_QTY = 9_999_999
 
-/** packs × packSize + pieces */
+/** packs × packSize + pieces؛ مثل وب با سقف MAX_QTY و بدون سرریز Int. */
 fun piecesFrom(packs: Int, pieces: Int, packSize: Int): Int {
     val size = if (packSize >= 1) packSize else 1
-    return packs * size + pieces
+    return (packs.toLong() * size.toLong() + pieces.toLong())
+        .coerceIn(Int.MIN_VALUE.toLong(), MAX_QTY.toLong())
+        .toInt()
 }
 
 /** کارتن × تعداد در کارتن + عدد. هر سه ورودی منفی به صفر بسته می‌شوند. */
@@ -47,7 +49,13 @@ fun openingPiecesFor(place: OpeningPlace, cartons: Int, pieces: Int, packSize: I
 fun splitPieces(total: Int, packSize: Int): PacksAndPieces {
     val size = if (packSize >= 1) packSize else 1
     if (size <= 1) return PacksAndPieces(0, total)
-    val sign = if (total < 0) -1 else 1
-    val abs = if (total < 0) -total else total
-    return PacksAndPieces(sign * (abs / size), sign * (abs % size))
+    // Work in Long so negating Int.MIN_VALUE does not overflow back to itself.
+    val value = total.toLong()
+    val sign = if (value < 0) -1 else 1
+    val abs = if (value < 0) -value else value
+    val packSizeLong = size.toLong()
+    return PacksAndPieces(
+        (sign * (abs / packSizeLong)).toInt(),
+        (sign * (abs % packSizeLong)).toInt(),
+    )
 }

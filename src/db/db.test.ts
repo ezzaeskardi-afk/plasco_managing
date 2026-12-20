@@ -179,6 +179,12 @@ describe('price history', () => {
       { field: 'wholesale', oldValue: 0, newValue: 5 },
     ]);
     expect(diffPrices({ buyPrice: 1, retailPrice: 2 }, { buyPrice: 1 })).toEqual([]);
+    // Explicit undefined for buy/retail means "no change" (updateProduct keeps the
+    // existing value), so no false clear-to-zero row is logged.
+    expect(diffPrices({ buyPrice: 1, retailPrice: 2 }, { buyPrice: undefined, retailPrice: undefined })).toEqual([]);
+    expect(
+      diffPrices({ buyPrice: 1, retailPrice: 2, wholesalePrice: 9 }, { wholesalePrice: undefined }),
+    ).toEqual([{ field: 'wholesale', oldValue: 9, newValue: 0 }]);
   });
 
   it('writes price rows in the same transaction as the product update', async () => {

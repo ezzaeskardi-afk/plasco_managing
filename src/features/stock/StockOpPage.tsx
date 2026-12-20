@@ -22,7 +22,7 @@ import {
 import { listLocations, listProducts, updateProduct } from '@/db/repos';
 import type { MovementType } from '@/db/types';
 import { matchProductByBarcode } from '@/domain/barcode';
-import { parseIntegerInput } from '@/domain/numbers';
+import { clampInt, MAX_QTY, parseIntegerInput } from '@/domain/numbers';
 import { buildSearchIndex, searchIndex } from '@/domain/search';
 import { displayProductName, formatQty } from '@/domain/format';
 import { fa } from '@/i18n/fa';
@@ -238,11 +238,12 @@ export function StockOpPage() {
     try {
       if (op === 'adjust') {
         // Persian/Arabic digits and separators are accepted here too.
-        const target = parseIntegerInput(targetQty);
-        if (target == null || target < 0) {
+        const rawTarget = parseIntegerInput(targetQty);
+        if (rawTarget == null || rawTarget < 0) {
           toastError(fa.stock.enterQty);
           return;
         }
+        const target = clampInt(rawTarget, 0, MAX_QTY);
         const levels = await productLevels(product.id);
         const current = levels.find((l) => l.locationId === locationId)?.qty ?? 0;
         const delta = target - current;

@@ -421,7 +421,7 @@ export function StockOpPage() {
         />
         {op !== 'transfer' && currentQty != null ? (
           <p className="mt-1 text-[0.8rem] text-crate">
-            موجودی فعلی: <span className="tnum">{formatQty(currentQty)}</span>
+            {fa.stock.currentQty} <span className="tnum">{formatQty(currentQty)}</span>
           </p>
         ) : null}
       </div>

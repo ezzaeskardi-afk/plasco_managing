@@ -2,6 +2,7 @@ import * as SelectPrimitive from '@radix-ui/react-select';
 import * as SwitchPrimitive from '@radix-ui/react-switch';
 import { Check, ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { fa } from '@/i18n/fa';
 import { cn } from '@/lib/utils';
 
 export function Badge({
@@ -66,10 +67,10 @@ export function Select({
   value,
   onValueChange,
   options,
-  placeholder = 'انتخاب کنید',
+  placeholder = fa.common.selectPlaceholder,
   id,
   allowEmpty,
-  emptyLabel = 'همه',
+  emptyLabel = fa.common.all,
   className,
   disabled = false,
 }: {

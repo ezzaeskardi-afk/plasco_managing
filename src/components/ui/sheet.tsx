@@ -1,6 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
+import { fa } from '@/i18n/fa';
 import { cn } from '@/lib/utils';
 
 export const Sheet = DialogPrimitive.Root;
@@ -37,7 +38,7 @@ export function SheetContent({
           </DialogPrimitive.Title>
           {hideClose ? null : (
             <DialogPrimitive.Close
-              aria-label="بستن"
+              aria-label={fa.actions.close}
               className="-mt-1 -me-1 flex size-12 items-center justify-center rounded-input text-crate hover:bg-frost active:bg-line/40"
             >
               <X className="size-5" />

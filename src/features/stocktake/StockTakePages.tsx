@@ -555,7 +555,7 @@ export function StockTakeCountPage() {
               {scanTarget.code}
             </p>
             <p className="mt-1 text-[0.8rem] text-crate">
-              {fa.common.pieces} در این مکان:{' '}
+              {fa.common.pieces} {fa.stocktake.atLocation}:{' '}
               <span className="tnum">{formatQty(systemQty.get(scanTarget.id) ?? 0)}</span>
             </p>
             {existingScanCount ? (

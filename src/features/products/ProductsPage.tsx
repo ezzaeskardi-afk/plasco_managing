@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Banknote, Filter, PackageOpen, Plus, Search, SearchX, X } from 'lucide-react';
+import { Banknote, Filter, PackageOpen, Pencil, Plus, Search, SearchX, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { StockStack } from '@/components/common/StockStack';
@@ -226,6 +226,7 @@ export function ProductsPage() {
                         : undefined
                     }
                     onOpen={() => navigate(`/products/${product.id}`)}
+                    onEdit={() => navigate(`/products/${product.id}/edit`)}
                     onPrice={() => setPriceFor(product)}
                   />
                 </div>
@@ -347,6 +348,7 @@ function ProductRow({
   brandName,
   categoryName,
   onOpen,
+  onEdit,
   onPrice,
 }: {
   product: Product;
@@ -354,6 +356,7 @@ function ProductRow({
   brandName?: string;
   categoryName?: string;
   onOpen: () => void;
+  onEdit: () => void;
   onPrice: () => void;
 }) {
   return (
@@ -382,6 +385,14 @@ function ProductRow({
           <span className="tnum min-w-10 text-end text-title font-extrabold text-ink">{formatQty(total)}</span>
           <StockStack total={total} minStock={product.minStock} />
         </div>
+      </button>
+      <button
+        type="button"
+        onClick={onEdit}
+        aria-label={`${fa.actions.edit} — ${displayProductName(product.name)}`}
+        className="flex size-11 shrink-0 items-center justify-center rounded-input text-basin hover:bg-frost active:bg-line/40"
+      >
+        <Pencil className="size-5" />
       </button>
       <button
         type="button"

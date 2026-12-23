@@ -210,7 +210,7 @@ export function SettingsPage() {
       <Section title={fa.settings.data}>
         <Panel>
           <p className="mb-3 text-crate">
-            {formatQty(products ?? 0)} کالا · {fa.settings.version} {APP_VERSION} · schema{' '}
+            {formatQty(products ?? 0)} {fa.products.countLabel} · {fa.settings.version} {APP_VERSION} · schema{' '}
             {SCHEMA_VERSION}
           </p>
           <div className="flex flex-wrap gap-2">

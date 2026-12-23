@@ -162,7 +162,7 @@ export function MorePage() {
         )}
 
         <p className="mb-3 text-ink">
-          {formatQty((products ?? []).length)} کالا · {fa.importexport.lastBackup}:{' '}
+          {formatQty((products ?? []).length)} {fa.products.countLabel} · {fa.importexport.lastBackup}:{' '}
           {settings.lastBackupAt ? formatJalali(settings.lastBackupAt) : fa.importexport.never}
         </p>
         <div className="flex flex-wrap gap-2">

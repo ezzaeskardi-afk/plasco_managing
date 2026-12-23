@@ -273,10 +273,6 @@ export function ProductDetailPage() {
         )}
       </Section>
 
-      {myLevels.length === 0 && total === 0 ? (
-        <EmptyState message={fa.products.noLocation} />
-      ) : null}
-
       {priceOpen ? (
         <PriceEditSheet product={product} onClose={() => setPriceOpen(false)} />
       ) : null}

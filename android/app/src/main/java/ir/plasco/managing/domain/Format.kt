@@ -31,12 +31,12 @@ fun formatNumber(value: Int): String = formatNumber(value.toLong())
 fun formatQty(value: Int): String = formatNumber(value)
 
 /** پول در واحد دلخواه کاربر (پیش‌فرض تومان). پول Long است؛ نوع Int فقط راحتیِ فراخوانی است. */
-fun formatMoney(value: Long, currencyLabel: String = "تومان"): String {
+fun formatMoney(value: Long, currencyLabel: String = Fa.common.currency): String {
     val text = formatNumber(value)
     return if (currencyLabel.isBlank()) text else "$text $currencyLabel"
 }
 
-fun formatMoney(value: Int, currencyLabel: String = "تومان"): String = formatMoney(value.toLong(), currencyLabel)
+fun formatMoney(value: Int, currencyLabel: String = Fa.common.currency): String = formatMoney(value.toLong(), currencyLabel)
 
 private val COMPACT_UNITS: List<Pair<Long, String>> = listOf(
     1_000_000_000L to "میلیارد",

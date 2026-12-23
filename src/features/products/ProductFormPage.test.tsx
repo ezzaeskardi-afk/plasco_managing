@@ -3,12 +3,12 @@ import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AppProviders } from '@/app/providers';
 import { db, ensureDefaults } from '@/db/dexie';
-import { listCategories } from '@/db/repos';
+import { listCategories, listProducts, listStockLevels } from '@/db/repos';
 import { wipeAll } from '@/db/seed';
 import { fa } from '@/i18n/fa';
 import { ProductFormPage } from './ProductFormPage';
 
-// jsdom has no scrollIntoView or ResizeObserver; Radix Select/Switch need both.
+// jsdom has no scrollIntoView, ResizeObserver or pointer capture; Radix Select/Switch need them.
 if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {};
 }
@@ -19,17 +19,42 @@ if (!globalThis.ResizeObserver) {
     disconnect() {}
   } as unknown as typeof ResizeObserver;
 }
+if (!Element.prototype.hasPointerCapture) {
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.setPointerCapture = () => {};
+  Element.prototype.releasePointerCapture = () => {};
+}
+if (!globalThis.PointerEvent) {
+  class PointerEventPolyfill extends MouseEvent {
+    pointerType: string;
+    pointerId: number;
+    constructor(type: string, params: PointerEventInit = {}) {
+      super(type, params);
+      this.pointerType = params.pointerType ?? '';
+      this.pointerId = params.pointerId ?? 0;
+    }
+  }
+  globalThis.PointerEvent = PointerEventPolyfill as unknown as typeof PointerEvent;
+}
 
-function renderNewProduct() {
-  const router = createMemoryRouter([{ path: '/products/new', element: <ProductFormPage /> }], {
-    initialEntries: ['/products/new'],
-  });
+function renderProductForm(initialEntries: string[] = ['/products/new']) {
+  const router = createMemoryRouter(
+    [
+      { path: '/products/new', element: <ProductFormPage /> },
+      { path: '/products/:id/edit', element: <ProductFormPage /> },
+      { path: '/products', element: <div>products-list</div> },
+      { path: '/products/:id', element: <div>product-detail</div> },
+    ],
+    { initialEntries },
+  );
   return render(
     <AppProviders>
       <RouterProvider router={router} />
     </AppProviders>,
   );
 }
+
+const renderNewProduct = () => renderProductForm();
 
 beforeEach(async () => {
   await db.open();
@@ -65,6 +90,8 @@ describe('ProductFormPage', () => {
     // Turning the switch on reveals per-carton and cartons after the shelf field.
     fireEvent.click(shopSwitch);
     const packField = await screen.findByLabelText(fa.products.packSize);
+    // No phantom carton size: blank means the product has no carton.
+    expect((packField as HTMLInputElement).value).toBe('');
     const cartonField = screen.getByLabelText(fa.stock.cartons);
     expect(
       shopField.compareDocumentPosition(packField) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -121,5 +148,54 @@ describe('ProductFormPage', () => {
       expect((input as HTMLInputElement).value).toBe('');
     });
     expect(add.disabled).toBe(true);
+
+    // The category control opens a dropdown on click and picks the clicked option.
+    const trigger = screen.getByLabelText(fa.products.filterCategory);
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    const option = await screen.findByRole('option', { name: 'نوشیدنی' });
+    fireEvent.click(option);
+    await waitFor(() => {
+      expect(trigger.textContent).toContain('نوشیدنی');
+    });
+  });
+
+  it('warns before leaving after a price is edited', async () => {
+    renderNewProduct();
+    const retail = await screen.findByLabelText(fa.products.retailPrice);
+    fireEvent.change(retail, { target: { value: '1500' } });
+
+    const beforeUnload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
+  });
+
+  it('saves the entered shelf quantity and shows it in edit without a phantom carton size', async () => {
+    renderNewProduct();
+    const name = await screen.findByLabelText(fa.products.name);
+    fireEvent.change(name, { target: { value: 'ظرف تست' } });
+    // New price labels are on the form.
+    expect(screen.getByLabelText(fa.products.buyPrice)).toBeTruthy();
+    expect(screen.getByLabelText(fa.products.retailPrice)).toBeTruthy();
+    expect(screen.getByLabelText(fa.products.wholesalePrice)).toBeTruthy();
+
+    // Shop default, cartons off: the shelf count is pieces, not cartons.
+    const shelf = await screen.findByLabelText(fa.products.openingShelf);
+    fireEvent.change(shelf, { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: fa.actions.save }));
+    await waitFor(() => expect(screen.getByText('products-list')).toBeTruthy());
+
+    const products = await listProducts();
+    const product = products.find((item) => item.name === 'ظرف تست');
+    expect(product?.packSize).toBe(1);
+    const levels = await listStockLevels();
+    expect(levels.find((level) => level.productId === product?.id)?.qty).toBe(5);
+
+    cleanup();
+    renderProductForm([`/products/${product?.id}/edit`]);
+    // Edit shows where the 5 pieces actually sit and does not invent a carton size of 1.
+    const shopRow = (await screen.findByText('مغازه')).closest('li');
+    expect(shopRow?.textContent).toContain('۵');
+    const packField = screen.getByLabelText(fa.products.packSize) as HTMLInputElement;
+    expect(packField.value).toBe('');
   });
 });

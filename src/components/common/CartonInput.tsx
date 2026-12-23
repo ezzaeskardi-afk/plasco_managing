@@ -14,8 +14,8 @@ export interface CartonInputProps {
   onChange: (pieces: number) => void;
   /** Pieces per carton already known from the product (۱ = not a carton item). */
   packSize: number;
-  /** Fired when the user edits «تعداد در کارتن» themselves. */
-  onPerCartonChange?: (size: number) => void;
+  /** Fired when the user edits «تعداد در کارتن» themselves; null when cleared. */
+  onPerCartonChange?: (size: number | null) => void;
   idPrefix?: string;
   steppers?: boolean;
   disabled?: boolean;
@@ -112,8 +112,9 @@ export function CartonInput({
             onChange={(event) => {
               const raw = event.target.value;
               emit(cartons, raw, pieces);
-              const parsed = parseIntegerInput(raw);
-              if (parsed != null && parsed >= 1) onPerCartonChange?.(parsed);
+              // Always report the field, so clearing it drops a previously typed
+              // carton size before submit can save it onto the product.
+              onPerCartonChange?.(parseIntegerInput(raw));
             }}
           />
         </div>

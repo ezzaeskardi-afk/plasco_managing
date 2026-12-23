@@ -107,20 +107,21 @@ export function DataPage() {
       // The export is a file an employee could carry away, so with the cost lock
       // on the two cost columns are left out entirely (the headers drop with them).
       const costColumns = costVisible;
+      const columns = fa.importexport.exportColumns;
       const productHeader = [
-        'کد',
-        'نام',
-        'نسخه',
-        'برند',
-        'دسته',
-        'بارکد',
-        'تعداد در کارتن',
-        ...(costColumns ? ['قیمت خرید'] : []),
-        'قیمت خرده',
-        'قیمت عمده',
-        'حداقل موجودی',
-        'موجودی کل',
-        ...(costColumns ? ['ارزش خرید'] : []),
+        columns.code,
+        columns.name,
+        columns.variant,
+        columns.brand,
+        columns.category,
+        columns.barcodes,
+        columns.packSize,
+        ...(costColumns ? [columns.buyPrice] : []),
+        columns.retailPrice,
+        columns.wholesalePrice,
+        columns.minStock,
+        columns.totalQty,
+        ...(costColumns ? [columns.stockValue] : []),
       ];
       const productRows = products.map((product) => [
         product.code,
@@ -138,7 +139,13 @@ export function DataPage() {
         ...(costColumns ? [(totals.get(product.id) ?? 0) * product.buyPrice] : []),
       ]);
 
-      const levelHeader = ['کد کالا', 'نام کالا', 'مکان', 'قفسه', 'موجودی'];
+      const levelHeader = [
+        columns.levelCode,
+        columns.levelName,
+        columns.location,
+        columns.bin,
+        columns.qty,
+      ];
       // Deleted products can still hold a level; the level sheet must name them
       // instead of printing blank code/name rows.
       const productMap = new Map(
@@ -196,7 +203,9 @@ export function DataPage() {
       setBackupPassword('');
       toastSuccess(
         fa.importexport.backupCreate,
-        `${summary.products} کالا · ${Math.round(summary.bytes / 1024)} KB${password ? ` · ${fa.importexport.backupPassword}` : ''}`,
+        `${fa.importexport.backupCreatedSummary
+          .replace('{products}', formatQty(summary.products))
+          .replace('{kb}', formatQty(Math.round(summary.bytes / 1024)))}${password ? ` · ${fa.importexport.backupPassword}` : ''}`,
       );
     } catch (error) {
       const detail =
@@ -220,7 +229,12 @@ export function DataPage() {
         password: restorePassword.trim() || undefined,
       });
       setRestorePassword('');
-      toastSuccess(fa.importexport.restoreDone, `${outcome.products} کالا · ${outcome.movements} حرکت`);
+      toastSuccess(
+        fa.importexport.restoreDone,
+        fa.importexport.restoreSummary
+          .replace('{products}', formatQty(outcome.products))
+          .replace('{movements}', formatQty(outcome.movements)),
+      );
       if (outcome.renumbered > 0) {
         toastSuccess(
           fa.importexport.renumbered.replace('{count}', formatQty(outcome.renumbered)),

@@ -749,6 +749,28 @@ adb install -r app/build/outputs/apk/release/app-release.apk
   فقط `arm64-v8a`/`armeabi-v7a`، `INTERNET` غایب و `assets/dexopt/baseline.prof` (۹٬۷۲۹ بایت)
   سر جایش.
 
+### آزمایش دور بیست‌وپنجم — انتشار ۲٫۱٫۷ (کد ۲۹): کالای بدون «۱» ساختگی، موجودی فعلی در ویرایش، برچسب‌های قیمت و برند کشویی
+
+- **فرم کالا:** «تعداد در کارتن» کالای تازه خالی شروع می‌شود نه «۱» (خالی یعنی ۱ در ذخیره؛ مثل
+  ویرایش که packSize ≤ ۱ را خالی نشان می‌دهد) با راهنمای `packSizeHint` تا خالی است؛ ویرایش کالا
+  موجودی فعلی هر مکان را نشان می‌دهد (`myLevels` + `noLocation` + `stockEditHint`)؛ برند با
+  `ExposedDropdownMenuBox` و «بدون برند» مثل وب کشویی شد (دسته از قبل بود)؛ `Fa.common.currency`
+  جای «تومان» ثابت در فرم و `domain/Format.kt`؛ `FormBase.packSize` خالی شد تا فرم دست‌نخورده
+  کثیف نباشد.
+- **وب:** `CartonInput` مقدار «تعداد در کارتن» را در هر تغییر از جمله پاک‌شدن (`null`) گزارش
+  می‌کند تا عدد پاک‌شده هنگام ثبت روی کالا نرود؛ دکمهٔ ویرایش هر ردیف `ProductsPage`؛
+  `setValue`های فرم کالا `{ shouldDirty: true }` گرفتند؛ برچسب‌های قیمت «قیمت فروش به مشتری/قیمت
+  خرید از کارخانه/قیمت فروش عمده» در فرم، ایمپورت، خروجی و قفل قیمت؛ حذف پیام خالی تکراری صفحهٔ
+  کالا؛ انتقال رشته‌های فارسی پراکنده به `fa.ts` (`fa.common.currency/selectPlaceholder`،
+  `fa.products.codeHint/*PriceInvalid`، `fa.stock.currentQty`، `fa.stocktake.atLocation`،
+  `fa.importexport.backupCreatedSummary/restoreSummary/exportColumns`).
+- **بررسی:** وب `npm run verify` سبز با **۲۳۷ تست / ۲۵ فایل**؛ اندروید `testDebugUnitTest lintDebug
+  assembleRelease bundleRelease` سبز با **۷۶ تست / ۱۴ فایل**، ۰ خطا و همان ۳ هشدار عمدی lint
+  (`ChromeOsAbiSupport`، دو `UseKtx`). APK امضاشدهٔ نهایی **۱۲٬۰۶۴٬۱۰۸** بایتی
+  (SHA-256 `0BDE4977…`) و AAB **۱۱٬۲۷۱٬۵۴۱** بایتی (SHA-256 `5CB79AF1…`) با همان کلید V2
+  (`8c4e4b0b…`)، `versionCode 29` / `versionName 2.1.7`، فقط `arm64-v8a`/`armeabi-v7a`،
+  `INTERNET` غایب و `assets/dexopt/baseline.prof` (۷٬۸۷۰ بایت) سر جایش.
+
 ## نکته‌ها
 
 - تمام رابط راست‌چین است (`LayoutDirection.Rtl`) حتی اگر گوشی انگلیسی باشد.

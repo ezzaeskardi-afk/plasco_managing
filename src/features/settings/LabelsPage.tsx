@@ -25,9 +25,9 @@ import { toastUndo } from '@/lib/toast';
 type Kind = 'brands' | 'categories' | 'locations';
 
 const META: Record<Kind, { title: string; add: string; placeholder: string }> = {
-  brands: { title: fa.settings.brands, add: fa.settings.newBrand, placeholder: 'مثلاً بازن' },
-  categories: { title: fa.settings.categories, add: fa.settings.newCategory, placeholder: 'مثلاً ظروف' },
-  locations: { title: fa.settings.locations, add: fa.settings.newLocation, placeholder: 'مثلاً انبار' },
+  brands: { title: fa.settings.brands, add: fa.settings.newBrand, placeholder: fa.settings.brandPlaceholder },
+  categories: { title: fa.settings.categories, add: fa.settings.newCategory, placeholder: fa.settings.categoryPlaceholder },
+  locations: { title: fa.settings.locations, add: fa.settings.newLocation, placeholder: fa.settings.locationPlaceholder },
 };
 
 export function LabelsPage() {

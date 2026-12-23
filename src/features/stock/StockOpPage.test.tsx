@@ -3,7 +3,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers';
 import { db, ensureDefaults } from '@/db/dexie';
-import { createProduct, listLocations } from '@/db/repos';
+import { createProduct, getProduct, listLocations } from '@/db/repos';
 import { wipeAll } from '@/db/seed';
 import { fa } from '@/i18n/fa';
 import { StockOpPage } from './StockOpPage';
@@ -116,5 +116,22 @@ describe('StockOpPage unsaved-change guard', () => {
 
     await screen.findByText('product-detail');
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('does not save a cleared per-carton field onto the product', async () => {
+    const product = await createProduct({ name: 'کالای بدون کارتن', buyPrice: 1000, retailPrice: 1500 });
+    renderStockOp('receive', product.id);
+    await screen.findByText(product.code);
+
+    const perCarton = screen.getByLabelText(fa.stock.perCarton);
+    fireEvent.change(perCarton, { target: { value: '12' } });
+    fireEvent.change(perCarton, { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(fa.stock.pieces, { selector: 'input' }), {
+      target: { value: '5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: fa.stock.receive }));
+
+    await screen.findByText('product-detail');
+    expect((await getProduct(product.id))?.packSize).toBe(1);
   });
 });

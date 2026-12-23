@@ -25,7 +25,7 @@ export function PriceEditSheet({ product, onClose }: { product: Product; onClose
     product.wholesalePrice != null ? formatNumber(product.wholesalePrice) : '',
   );
   const [saving, setSaving] = useState(false);
-  const currency = settings.currencyLabel.trim() || 'تومان';
+  const currency = settings.currencyLabel.trim() || fa.common.currency;
   const moneySuffix = <span className="text-[0.8rem]">{currency}</span>;
 
   const save = async () => {

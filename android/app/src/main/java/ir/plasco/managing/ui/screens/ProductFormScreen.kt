@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +65,7 @@ import ir.plasco.managing.ui.scan.BarcodeScannerDialog
 import ir.plasco.managing.ui.theme.toneColor
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     val container = LocalAppContainer.current
@@ -69,10 +75,11 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     val brands by container.hub.brands.collectAsStateWithLifecycle()
     val categories by container.hub.categories.collectAsStateWithLifecycle()
     val locations by container.hub.locations.collectAsStateWithLifecycle()
+    val levels by container.hub.levels.collectAsStateWithLifecycle()
     val settings by container.hub.settings.collectAsStateWithLifecycle()
     val costUnlocked by container.costLock.unlocked.collectAsStateWithLifecycle()
     val costVisible = !settings.costLockEnabled || costUnlocked
-    val currency = settings.currencyLabel.ifBlank { "تومان" }
+    val currency = settings.currencyLabel.ifBlank { Fa.common.currency }
 
     val existing = remember(productId, products) { products.firstOrNull { it.id == productId } }
     val key = existing?.id ?: "new"
@@ -88,7 +95,13 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     var wholesale by rememberSaveable(key) {
         mutableStateOf(existing?.wholesalePrice?.let { formatNumber(it) }.orEmpty())
     }
-    var packSize by rememberSaveable(key) { mutableStateOf(existing?.packSize?.toString() ?: "1") }
+    // کالایی که بدون کارتن ساخته شده packSize = ۱ دارد؛ نشان‌دادن «۱» در ویرایش
+    // شبیه اندازهٔ کارتنی است که کاربر هرگز وارد نکرده، پس خالی نمایش داده می‌شود.
+    // کالای تازه هم خالی شروع می‌شود؛ «۱» اولیه شبیه اندازهٔ کارتنی بود که کاربر
+    // هرگز وارد نکرده (خالی هنگام ذخیره یعنی ۱).
+    var packSize by rememberSaveable(key) {
+        mutableStateOf(existing?.let { if (it.packSize > 1) it.packSize.toString() else "" }.orEmpty())
+    }
     var note by rememberSaveable(key) { mutableStateOf(existing?.note.orEmpty()) }
     var barcodes by rememberSaveable(key) { mutableStateOf(existing?.barcodes?.joinToString("\n").orEmpty()) }
     var scanOpen by remember { mutableStateOf(false) }
@@ -96,6 +109,8 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
     var categoryId by rememberSaveable(key) { mutableStateOf(existing?.categoryId.orEmpty()) }
     var newCategory by rememberSaveable(key) { mutableStateOf("") }
     var categoryBusy by remember { mutableStateOf(false) }
+    var categoryMenuOpen by remember { mutableStateOf(false) }
+    var brandMenuOpen by remember { mutableStateOf(false) }
     var photoPending by remember(key) { mutableStateOf(container.photoDrafts.readSync(key)) }
     var photoCleared by rememberSaveable(key) { mutableStateOf(false) }
     var cartonsIn by rememberSaveable(key) { mutableStateOf("") }
@@ -177,7 +192,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                 buyPrice = formatNumber(existing.buyPrice),
                 retailPrice = formatNumber(existing.retailPrice),
                 wholesale = existing.wholesalePrice?.let { formatNumber(it) }.orEmpty(),
-                packSize = existing.packSize.toString(),
+                packSize = existing.packSize.takeIf { it > 1 }?.toString().orEmpty(),
                 note = existing.note.orEmpty(),
                 barcodes = existing.barcodes.joinToString("\n"),
                 brandId = existing.brandId.orEmpty(),
@@ -234,6 +249,7 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         brandId = base.brandId
         categoryId = base.categoryId
         newCategory = ""
+        categoryMenuOpen = false
         cartonsIn = ""
         piecesIn = ""
         shopHasCartons = false
@@ -426,16 +442,49 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
             }
         }
 
-        if (brands.isNotEmpty()) {
-            item { SectionTitle(Fa.products.brand, Modifier.padding(horizontal = 12.dp)) }
-            item {
-                ChipRow(
-                    options = listOf("" to Fa.products.noBrand) + brands.map { it.id to it.name },
-                    selected = brandId,
-                    onSelect = { brandId = it },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    enabled = !working,
-                )
+        // برند مثل وب یک فهرست کشویی است و «بدون برند» همیشه گزینهٔ اول آن است.
+        item { SectionTitle(Fa.products.brand, Modifier.padding(horizontal = 12.dp)) }
+        item {
+            Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
+                val selectedBrand = brands.firstOrNull { it.id == brandId }
+                ExposedDropdownMenuBox(
+                    expanded = brandMenuOpen,
+                    onExpandedChange = { if (!working) brandMenuOpen = it },
+                ) {
+                    OutlinedTextField(
+                        value = selectedBrand?.name ?: Fa.products.noBrand,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(Fa.products.brand) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = brandMenuOpen) },
+                        enabled = !working,
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !working)
+                            .fillMaxWidth(),
+                    )
+                    ExposedDropdownMenu(
+                        expanded = brandMenuOpen,
+                        onDismissRequest = { brandMenuOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(Fa.products.noBrand) },
+                            onClick = {
+                                brandId = ""
+                                brandMenuOpen = false
+                            },
+                        )
+                        brands.forEach { brand ->
+                            DropdownMenuItem(
+                                text = { Text(brand.name) },
+                                onClick = {
+                                    brandId = brand.id
+                                    brandMenuOpen = false
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -444,12 +493,45 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
         item { SectionTitle(Fa.products.category, Modifier.padding(horizontal = 12.dp)) }
         item {
             Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
-                ChipRow(
-                    options = listOf("" to Fa.products.noCategory) + categories.map { it.id to it.name },
-                    selected = categoryId,
-                    onSelect = { categoryId = it },
-                    enabled = !working,
-                )
+                val selectedCategory = categories.firstOrNull { it.id == categoryId }
+                ExposedDropdownMenuBox(
+                    expanded = categoryMenuOpen,
+                    onExpandedChange = { if (!working) categoryMenuOpen = it },
+                ) {
+                    OutlinedTextField(
+                        value = selectedCategory?.name ?: Fa.products.noCategory,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(Fa.products.category) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryMenuOpen) },
+                        enabled = !working,
+                        textStyle = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !working)
+                            .fillMaxWidth(),
+                    )
+                    ExposedDropdownMenu(
+                        expanded = categoryMenuOpen,
+                        onDismissRequest = { categoryMenuOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(Fa.products.noCategory) },
+                            onClick = {
+                                categoryId = ""
+                                categoryMenuOpen = false
+                            },
+                        )
+                        categories.forEach { category ->
+                            DropdownMenuItem(
+                                text = { Text(category.name) },
+                                onClick = {
+                                    categoryId = category.id
+                                    categoryMenuOpen = false
+                                },
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 TextField(Fa.products.newCategory, newCategory, { newCategory = it }, enabled = !working)
                 Spacer(Modifier.height(8.dp))
@@ -500,12 +582,24 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                         }
                         if (shopHasCartons) {
                             Spacer(Modifier.height(8.dp))
-                            NumberField(Fa.products.packSize, packSize, { packSize = it }, enabled = !working)
+                            NumberField(
+                                Fa.products.packSize,
+                                packSize,
+                                { packSize = it },
+                                supporting = if (packSize.isBlank()) Fa.products.packSizeHint else null,
+                                enabled = !working,
+                            )
                             Spacer(Modifier.height(8.dp))
                             NumberField(Fa.movements.cartons, cartonsIn, { cartonsIn = it }, enabled = !working)
                         }
                     } else {
-                        NumberField(Fa.products.packSize, packSize, { packSize = it }, enabled = !working)
+                        NumberField(
+                            Fa.products.packSize,
+                            packSize,
+                            { packSize = it },
+                            supporting = if (packSize.isBlank()) Fa.products.packSizeHint else null,
+                            enabled = !working,
+                        )
                         Spacer(Modifier.height(8.dp))
                         if (openingIsWarehouse) {
                             NumberField(Fa.products.openingWarehouse, cartonsIn, { cartonsIn = it }, enabled = !working)
@@ -519,7 +613,44 @@ fun ProductFormScreen(productId: ID?, onDone: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 } else {
-                    NumberField(Fa.products.packSize, packSize, { packSize = it }, enabled = !working)
+                    Text(Fa.products.currentStock, style = MaterialTheme.typography.labelMedium)
+                    val myLevels = levels.filter { it.productId == existing.id }
+                    if (myLevels.isEmpty()) {
+                        Text(
+                            Fa.products.noLocation,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        myLevels.forEach { level ->
+                            val locationName = locations.firstOrNull { it.id == level.locationId }?.name
+                                ?: Fa.common.unknown
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(locationName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Text(
+                                    "${formatNumber(level.qty)} ${Fa.movements.pieces}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        Fa.products.stockEditHint,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    NumberField(
+                        Fa.products.packSize,
+                        packSize,
+                        { packSize = it },
+                        supporting = if (packSize.isBlank()) Fa.products.packSizeHint else null,
+                        enabled = !working,
+                    )
                 }
             }
         }
@@ -686,7 +817,7 @@ private data class FormBase(
     val buyPrice: String = "",
     val retailPrice: String = "",
     val wholesale: String = "",
-    val packSize: String = "1",
+    val packSize: String = "",
     val note: String = "",
     val barcodes: String = "",
     val brandId: String = "",

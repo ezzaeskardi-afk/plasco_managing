@@ -41,6 +41,24 @@ describe('column guessing', () => {
     expect(map.packSize).toBe('تعداد در کارتن');
   });
 
+  it('maps the renamed price headers and still accepts the old ones', () => {
+    const renamed = guessMap(['نام کالا', 'قیمت خرید از کارخانه', 'قیمت فروش به مشتری', 'قیمت فروش عمده']);
+    expect(renamed.buy).toBe('قیمت خرید از کارخانه');
+    expect(renamed.retail).toBe('قیمت فروش به مشتری');
+    expect(renamed.wholesale).toBe('قیمت فروش عمده');
+
+    // «قیمت فروش عمده» contains «فروش»; column order must not hand it to retail.
+    const reordered = guessMap(['قیمت فروش عمده', 'قیمت فروش به مشتری', 'قیمت خرید از کارخانه']);
+    expect(reordered.buy).toBe('قیمت خرید از کارخانه');
+    expect(reordered.retail).toBe('قیمت فروش به مشتری');
+    expect(reordered.wholesale).toBe('قیمت فروش عمده');
+
+    const legacy = guessMap(['قیمت خرید', 'قیمت خرده', 'قیمت عمده']);
+    expect(legacy.buy).toBe('قیمت خرید');
+    expect(legacy.retail).toBe('قیمت خرده');
+    expect(legacy.wholesale).toBe('قیمت عمده');
+  });
+
   it('gives every header to one field only', () => {
     // «کد کالا» also contains «کالا»; the code field must win and the name go to «شرح کالا».
     const map = guessMap(['کد کالا', 'شرح کالا', 'فی خرید', 'فی خرده']);

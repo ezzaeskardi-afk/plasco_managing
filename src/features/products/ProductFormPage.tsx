@@ -23,7 +23,7 @@ import {
   putPhoto,
   updateProduct,
 } from '@/db/repos';
-import { applyMovement } from '@/db/movements';
+import { applyMovement, productLevels } from '@/db/movements';
 import type { Brand, Category, Location, Product } from '@/db/types';
 import { matchProductByBarcode, normalizeBarcode, parseBarcodeList } from '@/domain/barcode';
 import { displayProductName, formatNumber, formatQty } from '@/domain/format';
@@ -50,9 +50,9 @@ const schema = z.object({
   code: z.string(),
   barcodes: z.string(),
   packSize: z.string(),
-  buyPrice: money('قیمت خرید را درست وارد کنید.'),
-  retailPrice: money('قیمت خرده را درست وارد کنید.'),
-  wholesalePrice: money('قیمت عمده را درست وارد کنید.'),
+  buyPrice: money(fa.products.buyPriceInvalid),
+  retailPrice: money(fa.products.retailPriceInvalid),
+  wholesalePrice: money(fa.products.wholesalePriceInvalid),
   note: z.string(),
   active: z.boolean(),
 });
@@ -65,7 +65,9 @@ const EMPTY: FormValues = {
   categoryId: '',
   code: '',
   barcodes: '',
-  packSize: '1',
+  // Blank means «این کالا کارتن ندارد» (saved as 1); a literal 1 here would look
+  // like a carton size the shopkeeper never entered.
+  packSize: '',
   buyPrice: '',
   retailPrice: '',
   wholesalePrice: '',
@@ -102,7 +104,9 @@ function fromProduct(product: Product): FormValues {
     categoryId: product.categoryId ?? '',
     code: product.code,
     barcodes: product.barcodes.join('\n'),
-    packSize: String(product.packSize),
+    // A product created without cartons is stored as packSize 1; showing that
+    // «1» in edit mode looks like a carton size the shop never entered.
+    packSize: product.packSize > 1 ? String(product.packSize) : '',
     buyPrice: formatNumber(product.buyPrice),
     retailPrice: formatNumber(product.retailPrice),
     wholesalePrice: product.wholesalePrice != null ? formatNumber(product.wholesalePrice) : '',
@@ -116,7 +120,7 @@ export function ProductFormPage() {
   const navigate = useNavigate();
   const isEdit = Boolean(id);
   const { costVisible, settings } = useSettings();
-  const currency = settings.currencyLabel.trim() || 'تومان';
+  const currency = settings.currencyLabel.trim() || fa.common.currency;
   const moneySuffix = <span className="text-[0.8rem]">{currency}</span>;
 
   const [brands, setBrands] = useState<Brand[]>([]);
@@ -126,6 +130,7 @@ export function ProductFormPage() {
   const [openingLoose, setOpeningLoose] = useState('');
   const [shopHasCartons, setShopHasCartons] = useState(false);
   const [openingLocationId, setOpeningLocationId] = useState('');
+  const [currentLevels, setCurrentLevels] = useState<Array<{ locationId: string; qty: number }> | null>(null);
   const [newCategory, setNewCategory] = useState('');
   const [categoryBusy, setCategoryBusy] = useState(false);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -227,7 +232,7 @@ export function ProductFormPage() {
       // Append to the text as typed; never rewrite what the user wrote.
       const latest = watch('barcodes');
       const next = latest.trim() ? `${latest.replace(/\s+$/, '')}\n${code}` : code;
-      setValue('barcodes', next);
+      setValue('barcodes', next, { shouldDirty: true });
       toastSuccess(fa.scan.added);
     } finally {
       setScanChecking(false);
@@ -274,6 +279,7 @@ export function ProductFormPage() {
         return;
       }
       reset(fromProduct(product));
+      void productLevels(product.id).then(setCurrentLevels);
     });
   }, [id, navigate, reset]);
 
@@ -354,7 +360,7 @@ export function ProductFormPage() {
         <Field label={fa.products.name} htmlFor="name" hint={fa.products.nameHint}>
           <Input id="name" autoFocus placeholder={fa.products.namePlaceholder} {...register('name')} />
         </Field>
-        <Field label={fa.common.code} htmlFor="code" hint="خالی بگذارید تا خودکار ساخته شود.">
+        <Field label={fa.common.code} htmlFor="code" hint={fa.products.codeHint}>
           <Input id="code" dir="ltr" className="text-start" {...register('code')} />
           {errors.code ? <p className="mt-1 text-[0.8rem] text-out">{errors.code.message}</p> : null}
         </Field>
@@ -430,7 +436,7 @@ export function ProductFormPage() {
               id="buyPrice"
               label={fa.products.buyPrice}
               value={watch('buyPrice')}
-              onChange={(value) => setValue('buyPrice', value)}
+              onChange={(value) => setValue('buyPrice', value, { shouldDirty: true })}
               error={errors.buyPrice?.message}
               group
               suffix={moneySuffix}
@@ -440,7 +446,7 @@ export function ProductFormPage() {
             id="retailPrice"
             label={fa.products.retailPrice}
             value={watch('retailPrice')}
-            onChange={(value) => setValue('retailPrice', value)}
+            onChange={(value) => setValue('retailPrice', value, { shouldDirty: true })}
             error={errors.retailPrice?.message}
             group
             suffix={moneySuffix}
@@ -449,7 +455,7 @@ export function ProductFormPage() {
             id="wholesalePrice"
             label={fa.products.wholesalePrice}
             value={watch('wholesalePrice')}
-            onChange={(value) => setValue('wholesalePrice', value)}
+            onChange={(value) => setValue('wholesalePrice', value, { shouldDirty: true })}
             error={errors.wholesalePrice?.message}
             hint={fa.common.optional}
             group
@@ -473,12 +479,38 @@ export function ProductFormPage() {
             </div>
           ) : null}
           {isEdit ? (
-            <NumberField
-              id="packSize"
-              label={fa.products.packSize}
-              value={watch('packSize')}
-              onChange={(value) => setValue('packSize', value)}
-            />
+            <>
+              <div className="mb-4">
+                <Label>{fa.products.currentStock}</Label>
+                {currentLevels === null ? null : currentLevels.length === 0 ? (
+                  <p className="mb-0 mt-1 text-[0.9rem] text-crate">{fa.products.noLocation}</p>
+                ) : (
+                  <ul className="mt-1 divide-y divide-line overflow-hidden rounded-input border border-line">
+                    {currentLevels.map((level) => (
+                      <li key={level.locationId} className="flex items-center justify-between gap-3 px-3 py-2">
+                        <span className="text-ink">
+                          {locations.find((location) => location.id === level.locationId)?.name ??
+                            fa.common.unknown}
+                        </span>
+                        <span className="tnum font-extrabold text-ink">
+                          {formatQty(level.qty)}{' '}
+                          <span className="text-[0.9rem] font-normal text-crate">{fa.common.pieces}</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="mb-0 mt-2 text-[0.8rem] text-crate">{fa.products.stockEditHint}</p>
+              </div>
+              <NumberField
+                id="packSize"
+                label={fa.products.packSize}
+                value={watch('packSize')}
+                onChange={(value) => setValue('packSize', value, { shouldDirty: true })}
+                placeholder={fa.products.packSizeNone}
+                hint={fa.products.packSizeHint}
+              />
+            </>
           ) : openingIsShop ? (
             <>
               <NumberField
@@ -508,7 +540,9 @@ export function ProductFormPage() {
                     className="mt-4"
                     label={fa.products.packSize}
                     value={watch('packSize')}
-                    onChange={(value) => setValue('packSize', value)}
+                    onChange={(value) => setValue('packSize', value, { shouldDirty: true })}
+                    placeholder={fa.products.packSizeNone}
+                    hint={fa.products.packSizeHint}
                   />
                   <NumberField
                     id="openingCartons"
@@ -526,7 +560,9 @@ export function ProductFormPage() {
                 id="packSize"
                 label={fa.products.packSize}
                 value={watch('packSize')}
-                onChange={(value) => setValue('packSize', value)}
+                onChange={(value) => setValue('packSize', value, { shouldDirty: true })}
+                placeholder={fa.products.packSizeNone}
+                hint={fa.products.packSizeHint}
               />
               <NumberField
                 id="openingQty"
@@ -631,7 +667,7 @@ export function ProductFormPage() {
             type="checkbox"
             className="size-5"
             checked={watch('active')}
-            onChange={(event) => setValue('active', event.target.checked)}
+            onChange={(event) => setValue('active', event.target.checked, { shouldDirty: true })}
           />
           <Label htmlFor="active" className="mb-0">
             {fa.products.active}

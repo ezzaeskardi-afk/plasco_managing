@@ -108,6 +108,12 @@ export async function confirmAndUndoImport(batchId: ID, target: PlascoDb = defau
       return false;
     }
 
+    // Every journal row was already dealt with one by one: no dialog and no
+    // blocked list — just close the batch so it leaves the undo list.
+    if (preview.undoableRows === 0 && preview.blockedRows.length === 0) {
+      return runImportUndo(batchId, target);
+    }
+
     const detail = detailLine(preview);
     // A partial undo lists both sides by name: what goes back now, and what has
     // to wait (and why). The counts alone never said which rows were which.
@@ -147,9 +153,9 @@ export async function undoImportRemainder(batchId: ID, target: PlascoDb = defaul
 /** The batch undo itself, shared by the dialog path and the one-tap offer. */
 async function runImportUndo(batchId: ID, target: PlascoDb): Promise<boolean> {
   const outcome = await undoImportBatch(batchId, target);
+  const undone =
+    outcome.movementsUndone + outcome.productsRestored + outcome.productsDeleted + outcome.brandsDeleted;
   if (outcome.partial) {
-    const undone =
-      outcome.movementsUndone + outcome.productsRestored + outcome.productsDeleted + outcome.brandsDeleted;
     toastSuccess(
       fa.importexport.undoPartialDone,
       fa.importexport.undoPartialSummary
@@ -157,6 +163,8 @@ async function runImportUndo(batchId: ID, target: PlascoDb): Promise<boolean> {
         .replace('{left}', formatQty(outcome.rowsLeft))
         .replace('{names}', blockedList(outcome.blocked)),
     );
+  } else if (undone === 0) {
+    toastSuccess(fa.importexport.undoNothing);
   } else {
     toastSuccess(
       fa.importexport.undoDone,

@@ -466,8 +466,8 @@ export interface UndoImportResult {
 /**
  * Reverts one import: compensating movements, restored field values, soft-deleted
  * created products and brands. Rows whose stock was used since stay in the
- * journal and are reported back; only a batch with nothing at all to revert is
- * refused outright.
+ * journal and are reported back; a batch with nothing left to revert is refused
+ * when rows are stuck, or simply closed when every row was already undone by hand.
  */
 export async function undoImportBatch(
   batchId: ID,
@@ -494,7 +494,25 @@ export async function undoImportBatch(
       if (entries.length === 0) throw new ImportNothingToUndoError(batchId);
 
       const plan = await planImportUndo(entries, target);
-      // Nothing can be reverted at all: refuse and name every stuck row, as before.
+      // Every journal row was undone or deleted one by one (stock reversed in the
+      // movements list, created product deleted by hand): nothing is blocked and
+      // nothing is left to revert. Close the batch instead of refusing it forever.
+      if (revertibleRows(plan) === 0 && plan.blocked.length === 0) {
+        if (plan.resolved.length > 0) await target.importEntries.bulkDelete(plan.resolved);
+        const at = Date.now();
+        await target.imports.update(batchId, { undoneAt: at, updatedAt: at });
+        return {
+          batchId,
+          partial: false,
+          movementsUndone: 0,
+          productsDeleted: 0,
+          productsRestored: 0,
+          brandsDeleted: 0,
+          rowsLeft: 0,
+          blocked: [],
+        };
+      }
+      // Nothing can be reverted and some rows are stuck: refuse and name them, as before.
       if (revertibleRows(plan) === 0) throw new ImportUndoBlockedError(plan.blocked);
 
       for (const row of plan.pending) await undoMovement(row.movementId, target);

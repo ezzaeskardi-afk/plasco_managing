@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlascoDb } from '@/db/dexie';
 import { undoImportBatch } from '@/db/imports';
-import { applyMovement } from '@/db/movements';
-import { listLocations } from '@/db/repos';
+import { applyMovement, undoMovement } from '@/db/movements';
+import { listLocations, softDeleteProduct } from '@/db/repos';
 import type { ID } from '@/db/types';
 import { fa } from '@/i18n/fa';
 import { toastAction, toastSuccess } from '@/lib/toast';
 import { buildContext, commitRows, prepareRows } from './importer';
-import { suggestImportUndoRemainder } from './undoImport';
+import { confirmAndUndoImport, suggestImportUndoRemainder } from './undoImport';
 
 /**
  * The suggestion is the only part of the import undo that speaks first, so the
@@ -88,6 +88,35 @@ describe('suggestImportUndoRemainder', () => {
 
     await suggestImportUndoRemainder(db);
     expect(toastAction).not.toHaveBeenCalled();
+  });
+
+  it('closes a batch whose rows were all undone by hand without a dialog', async () => {
+    const locations = await listLocations(db);
+    const locationId = locations[0]?.id;
+    if (!locationId) throw new Error('expected a seeded location');
+    const context = await buildContext(db);
+    const prepared = prepareRows(
+      [{ نام: 'سطل', تعداد: '۱۰' }],
+      { name: 'نام', quantity: 'تعداد' },
+      { ...context, defaultLocationId: locationId },
+    );
+    const commit = await commitRows(prepared, {}, db);
+    if (!commit.batchId) throw new Error('expected the commit to record a batch');
+    const product = (await db.products.toArray())[0];
+    const movement = (await db.movements.toArray())[0];
+    if (!product || !movement) throw new Error('expected the imported product and movement');
+    await undoMovement(movement.id, db);
+    await softDeleteProduct(product.id, db);
+
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirmSpy);
+    const undone = await confirmAndUndoImport(commit.batchId, db);
+
+    // No 0/0/0 confirm and no refusal naming an empty list: the batch simply closes.
+    expect(undone).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(toastSuccess).toHaveBeenCalledWith(fa.importexport.undoNothing);
+    expect((await db.imports.get(commit.batchId))?.undoneAt).toBeTruthy();
   });
 
   it('finishes the remainder in one tap, without a dialog to answer', async () => {

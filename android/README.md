@@ -771,6 +771,26 @@ adb install -r app/build/outputs/apk/release/app-release.apk
   (`8c4e4b0b…`)، `versionCode 29` / `versionName 2.1.7`، فقط `arm64-v8a`/`armeabi-v7a`،
   `INTERNET` غایب و `assets/dexopt/baseline.prof` (۷٬۸۷۰ بایت) سر جایش.
 
+### آزمایش دور بیست‌وششم — انتشار ۲٫۱٫۸ (کد ۳۰): دو رفع باگ وب از بازبینی سراسری
+
+- **بازبینی سراسری:** همهٔ فایل‌های وب و اندروید بازبینی شدند؛ در اندروید ایرادی نبود و فقط
+  ثابت‌های نسخه بالا رفت (`versionCode 30` / `versionName 2.1.8`، `Version.kt`).
+- **وب — واگرد ایمپورت:** دسته‌ای که همهٔ ردیف‌های ژورنالش دستی واگرد شده بودند (حرکت برگشته،
+  کالای ساخته‌شده حذف‌شده) دیگر برای همیشه در فهرست واگرد نمی‌ماند: `undoImportBatch` با
+  `revertibleRows === 0` و `blocked.length === 0` دسته را می‌بندد (حذف ردیف‌های حل‌شدهٔ ژورنال،
+  `undoneAt`/`updatedAt`، خروجی صفر)، `confirmAndUndoImport` بدون دیالوگ به آن می‌رود و
+  `runImportUndo` توست `fa.importexport.undoNothing` («چیزی برای برگرداندن نمانده.») را نشان
+  می‌دهد؛ آزمون‌های `imports.test.ts` و `undoSuggest.test.ts`.
+- **وب — تکرار بارکد در ایمپورت:** `barcodeDedupeKey` شکل‌های یک بارکد را یکی می‌کند
+  (`barcodeKeys` روی هر توکن، مرتب‌شده با `\u0000`) تا دو ردیف با UPC-A و EAN-13 یا ارقام فارسی
+  تکراری شناخته شوند؛ آزمون در `importer.test.ts`.
+- **بررسی:** وب `npm run verify` سبز با **۲۴۰ تست / ۲۵ فایل**؛ اندروید `testDebugUnitTest lintDebug
+  assembleRelease bundleRelease` سبز با **۷۶ تست / ۱۴ فایل**، ۰ خطا و همان ۳ هشدار عمدی lint
+  (`ChromeOsAbiSupport`، دو `UseKtx`). APK امضاشدهٔ نهایی **۱۲٬۰۶۴٬۱۰۸** بایتی
+  (SHA-256 `0DECDEC0…`) و AAB **۱۱٬۲۷۱٬۵۶۲** بایتی (SHA-256 `E1B50124…`) با همان کلید V2
+  (`8c4e4b0b…`)، `versionCode 30` / `versionName 2.1.8`، فقط `arm64-v8a`/`armeabi-v7a`،
+  `INTERNET` غایب و `assets/dexopt/baseline.prof` (۷٬۸۷۱ بایت) سر جایش.
+
 ## نکته‌ها
 
 - تمام رابط راست‌چین است (`LayoutDirection.Rtl`) حتی اگر گوشی انگلیسی باشد.

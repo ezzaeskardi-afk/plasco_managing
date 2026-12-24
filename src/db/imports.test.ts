@@ -10,8 +10,8 @@ import {
   revertibleImportRemainders,
   undoImportBatch,
 } from '@/db/imports';
-import { applyMovement } from '@/db/movements';
-import { createProduct, listLocations } from '@/db/repos';
+import { applyMovement, undoMovement } from '@/db/movements';
+import { createProduct, listLocations, softDeleteProduct } from '@/db/repos';
 import type { ID } from '@/db/types';
 import { newId } from '@/lib/id';
 import { buildContext, commitRows, prepareRows, type CommitResult } from '@/features/importexport/importer';
@@ -265,6 +265,47 @@ describe('undoImportBatch', () => {
 
     await expect(undoImportBatch(batchId, db)).rejects.toBeInstanceOf(ImportUndoBlockedError);
     expect((await db.products.get(product.id))?.deletedAt).toBeUndefined();
+  });
+
+  it('closes the batch without refusing when every row was already undone by hand', async () => {
+    const locationId = await firstLocationId();
+    const context = await buildContext(db);
+    const prepared = prepareRows(
+      [{ نام: 'سطل', تعداد: '۱۰' }],
+      { name: 'نام', quantity: 'تعداد' },
+      { ...context, defaultLocationId: locationId },
+    );
+    const commit = await commitRows(prepared, {}, db);
+    const batchId = requireBatchId(commit);
+    const product = (await db.products.toArray())[0];
+    const movement = (await db.movements.toArray())[0];
+    if (!product || !movement) throw new Error('expected the imported product and movement');
+
+    // The shopkeeper reverses the opening movement in the movements list and
+    // deletes the product by hand: nothing is left for the batch undo to do.
+    await undoMovement(movement.id, db);
+    await softDeleteProduct(product.id, db);
+
+    const preview = await previewImportUndo(batchId, db);
+    expect(preview.entries).toBe(2);
+    expect(preview.undoableRows).toBe(0);
+    expect(preview.plannedRows).toEqual([]);
+    expect(preview.blockedRows).toEqual([]);
+
+    const outcome = await undoImportBatch(batchId, db);
+    expect(outcome).toMatchObject({
+      partial: false,
+      movementsUndone: 0,
+      productsDeleted: 0,
+      productsRestored: 0,
+      brandsDeleted: 0,
+      rowsLeft: 0,
+      blocked: [],
+    });
+    expect(await db.importEntries.count()).toBe(0);
+    expect((await db.imports.get(batchId))?.undoneAt).toBeTruthy();
+    expect((await db.stockLevels.get([product.id, locationId]))?.qty).toBe(0);
+    expect((await db.products.get(product.id))?.deletedAt).toBeTruthy();
   });
 
   it('cannot be undone twice', async () => {

@@ -205,6 +205,15 @@ export function matchProduct(
   return undefined;
 }
 
+/** Canonical dedupe key for a barcode cell: one barcode in any shape is one row. */
+function barcodeDedupeKey(raw: string): string {
+  const keys = new Set<string>();
+  for (const token of raw.split(/[\s,،;]+/).filter(Boolean)) {
+    for (const key of barcodeKeys(token)) keys.add(key);
+  }
+  return [...keys].sort().join('\u0000');
+}
+
 /** Dry run: decides what would happen for every row, without writing anything. */
 export function prepareRows(
   rows: readonly Record<string, string>[],
@@ -261,7 +270,8 @@ export function prepareRows(
       }
     }
 
-    const dedupeKey = barcode || code || `${nameN}\u0000${brandId ?? ''}`;
+    const barcodeKey = barcode ? barcodeDedupeKey(barcode) : '';
+    const dedupeKey = barcodeKey || code || `${nameN}\u0000${brandId ?? ''}`;
     if (seen.has(dedupeKey)) {
       return { rowNumber, action: 'error', reason: 'این ردیف تکراری است.' };
     }

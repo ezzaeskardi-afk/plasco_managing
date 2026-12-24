@@ -121,6 +121,22 @@ describe('prepareRows', () => {
     expect(prepared[2]?.action).toBe('error');
   });
 
+  it('flags two rows carrying one barcode in different shapes as duplicates', async () => {
+    const context = await buildContext(db);
+    const prepared = prepareRows(
+      [
+        { نام: 'سطل', بارکد: '600123456789' },
+        { نام: 'سبد', بارکد: '۰۶۰۰۱۲۳۴۵۶۷۸۹' },
+      ],
+      { name: 'نام', barcode: 'بارکد' },
+      context,
+    );
+    // UPC-A and EAN-13 with a leading zero are one barcode: the second row must
+    // not create a second product sharing the first one's barcode.
+    expect(prepared.map((row) => row.action)).toEqual(['new', 'error']);
+    expect(prepared[1]?.reason).toBe('این ردیف تکراری است.');
+  });
+
   it('only carries the fields the file provides', async () => {
     await seedProduct();
     const context = await buildContext(db);

@@ -47,6 +47,23 @@ class PhotoDraftStoreTest {
     }
 
     @Test
+    fun `clearAll drops every draft and leftover temp file after restore or reset`() = runBlocking {
+        val store = store()
+        store.write("new", byteArrayOf(1))
+        store.write("product-a", byteArrayOf(2))
+        val dir = File(temp.root, "product-photo-drafts")
+        dir.resolve("draft-product-b.bin.tmp").writeBytes(byteArrayOf(3))
+
+        store.clearAll()
+
+        assertNull(store.readSync("new"))
+        assertNull(store.readSync("product-a"))
+        assertTrue(dir.listFiles()?.map { it.name }.orEmpty().isEmpty())
+        // No drafts directory at all (fresh install / reset cache) is not an error.
+        PhotoDraftStore(File(temp.root, "missing")).clearAll()
+    }
+
+    @Test
     fun `unsafe keys stay inside the cache directory`() = runBlocking {
         val store = store()
         store.write("../escape", byteArrayOf(7))

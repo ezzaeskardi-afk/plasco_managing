@@ -17,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,10 +35,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.plasco.managing.data.LocationMemory
 import ir.plasco.managing.data.MovementInput
-import ir.plasco.managing.domain.cartonPieces
+import ir.plasco.managing.domain.OpeningPlace
+import ir.plasco.managing.domain.bumpMovementEntry
+import ir.plasco.managing.domain.entryUsesCartons
 import ir.plasco.managing.domain.findProductByBarcode
 import ir.plasco.managing.domain.displayProductName
 import ir.plasco.managing.domain.formatNumber
+import ir.plasco.managing.domain.movementEntryPieces
+import ir.plasco.managing.domain.openingPlaceOf
 import ir.plasco.managing.domain.parseIntegerInput
 import ir.plasco.managing.domain.parseQtyInput
 import ir.plasco.managing.model.MovementType
@@ -115,6 +120,8 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
     // فرم تازه با «تعداد در کارتن» همان کالا شروع می‌شود تا مقدار خالی/تغییرکرده
     // فرم را بی‌دلیل «کثیف» نکند؛ پیش‌نویسِ ذخیره‌شده مقدار خودش را برمی‌گرداند.
     var perCarton by rememberSaveable { mutableStateOf(initialAutoPerCarton) }
+    // کلید «کارتن هم در مغازه داریم» — همان رفتار فرم کالا برای ورود مقدار در مغازه.
+    var shopHasCartons by rememberSaveable { mutableStateOf(false) }
     var pieces by rememberSaveable { mutableStateOf("") }
     var targetQty by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
@@ -147,24 +154,38 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
     }
     val cartonsEntered = parseIntegerInput(cartons) ?: 0
     val perCartonEntered = parseIntegerInput(perCarton) ?: 0
-    val qty = cartonPieces(cartonsEntered, perCartonEntered, parseIntegerInput(pieces) ?: 0)
-    val perCartonMissing = cartonsEntered > 0 && perCartonEntered < 2
+    val piecesEntered = parseIntegerInput(pieces) ?: 0
+    // ورودی مقدار تابع مکان مبدأ است (برای انتقال، مقداری که از مبدأ می‌رود)؛
+    // همان قاعدهٔ فرم کالا: مغازه «قفسه» و فقط با کلید کارتن، کارتن هم اضافه
+    // می‌شود؛ انبار فقط کارتن × تعداد در کارتن؛ بقیهٔ مکان‌ها فقط عدد.
+    val selectedLocation = locations.firstOrNull { it.id == locationId }
+    val place = selectedLocation?.let { openingPlaceOf(it.id, it.name) } ?: OpeningPlace.Other
+    val cartonsActive = entryUsesCartons(place, shopHasCartons)
+    val piecesActive = place != OpeningPlace.Warehouse
+    val qty = movementEntryPieces(place, shopHasCartons, cartonsEntered, piecesEntered, perCartonEntered)
+    val perCartonMissing = cartonsActive &&
+        (place == OpeningPlace.Warehouse || cartonsEntered > 0) &&
+        perCartonEntered < 2
     val autoPerCarton = packSizeText(selected)
+    val otherQtyLabel = selectedLocation
+        ?.let { Fa.movements.atLocation.replace("{location}", it.name) }
+        ?: Fa.movements.pieces
+    // در انبار تا «تعداد در کارتن» معتبر نباشد استپرها کاری برای انجام ندارند.
+    val steppersEnabled = !busy && (place != OpeningPlace.Warehouse || perCartonEntered >= 2)
 
-    // استپرهای ±۱/±۱۰ عدد کل را عوض می‌کنند و دوباره به کارتن + عدد باز می‌شکنند
-    // (همان bump نسخهٔ وب: با «تعداد در کارتن» معتبر، تقسیم؛ وگرنه همه در «عدد»).
+    // استپرهای ±۱/±۱۰: در مغازه/سایر جاها عدد کل را عوض می‌کنند و اگر کارتن
+    // فعال و «تعداد در کارتن» معتبر باشد به کارتن + عدد باز می‌شکنند؛ در انبار
+    // که فقط کارتن دارد خود کارتن جلو/عقب می‌رود (منطق مشترک در domain/Units.kt).
     fun bump(delta: Int) {
         if (busy) return
-        val next = maxOf(0, qty + delta)
-        if (perCartonEntered >= 2) {
-            val count = next / perCartonEntered
-            val loose = next - count * perCartonEntered
-            cartons = if (count == 0) "" else count.toString()
-            pieces = if (loose == 0) "" else loose.toString()
-        } else {
-            cartons = ""
-            pieces = if (next == 0) "" else next.toString()
+        val next = bumpMovementEntry(place, shopHasCartons, cartonsEntered, piecesEntered, perCartonEntered, delta)
+        if (place == OpeningPlace.Warehouse) {
+            cartons = if (next.packs == 0) "" else next.packs.toString()
+            return
         }
+        // کارتنِ مخفیِ مغازه (کلید خاموش) دست‌نخورده می‌ماند.
+        if (cartonsActive) cartons = if (next.packs == 0) "" else next.packs.toString()
+        pieces = if (next.pieces == 0) "" else next.pieces.toString()
     }
 
     // «تعداد در کارتن» از خود کالا می‌آید؛ با عوض شدن کالا عددهای فرم صفر می‌شوند
@@ -202,6 +223,15 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
         }
     }
 
+    // فیلدهای پنهان (کارتن وقتی کلید مغازه خاموش است یا «عدد» در انبار) فرم را
+    // بی‌دلیل کثیف نمی‌کنند؛ فقط ورودیِ فعالِ همین مکان/حالت حساب است.
+    val qtyDirty = if (action == Action.Adjust) {
+        targetQty.isNotBlank()
+    } else {
+        (cartonsActive && cartons.isNotBlank()) ||
+            (piecesActive && pieces.isNotBlank()) ||
+            (cartonsActive && perCarton != autoPerCarton)
+    }
     val dirty = !completed && (
         action != initialAction ||
             productId != initialProductId ||
@@ -209,12 +239,9 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
             // مقصد فقط در «انتقال» معنی دارد؛ تغییرش زیر حالت دیگر نباید فرم را
             // برای همیشه کثیف نگه دارد.
             (action == Action.Transfer && toLocationId != baseToLocationId) ||
-            cartons.isNotBlank() ||
-            pieces.isNotBlank() ||
-            targetQty.isNotBlank() ||
+            qtyDirty ||
             note.isNotBlank() ||
-            query.isNotBlank() ||
-            perCarton != autoPerCarton
+            query.isNotBlank()
         )
 
     // «دور بریز» یعنی برگرداندن فرم به حالت تمیز، تا guard هم واقعاً باز شود.
@@ -228,6 +255,7 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
         cartons = ""
         pieces = ""
         perCarton = initialAutoPerCarton
+        shopHasCartons = false
         targetQty = ""
         note = ""
     }
@@ -287,6 +315,12 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
             }
             return
         }
+        // کارتنِ واردشده بدون «تعداد در کارتن» معتبر نباید بی‌صدا نادیده گرفته
+        // شود (در مغازه فقط بخشی از جمع کم می‌شد و در انبار جمع صفر می‌ماند).
+        if (cartonsActive && cartonsEntered > 0 && perCartonEntered < 2) {
+            showMessage(Fa.movements.perCartonNeeded)
+            return
+        }
         if (qty == 0) {
             showMessage(Fa.movements.enterQty)
             return
@@ -319,9 +353,11 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                     )
                 }
                 // «تعداد در کارتن» تایپ‌شده روی سر خود کالا می‌نشیند تا دفعهٔ بعد
-                // پیش‌پر باشد؛ فقط تنظیمات کالاست، نه بخشی از خود حرکت.
+                // پیش‌پر باشد؛ فقط تنظیمات کالاست، نه بخشی از خود حرکت — و فقط
+                // وقتی این فیلد برای مکان فعلی واقعاً فعال بوده تا مقدار مخفی
+                // (مثلاً مغازه با کلید خاموش) بی‌دلیل packSize را عوض نکند.
                 val perCartonSize = parseIntegerInput(perCarton) ?: 0
-                if (perCartonSize >= 2 && perCartonSize != product.packSize) {
+                if (cartonsActive && perCartonSize >= 2 && perCartonSize != product.packSize) {
                     runCatching {
                         container.products.update(
                             product.copy(
@@ -483,27 +519,76 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                         enabled = !busy,
                     )
                 } else {
-                    NumberField(
-                        Fa.movements.cartons,
-                        cartons,
-                        { if (!busy) cartons = it },
-                        enabled = !busy,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    NumberField(
-                        Fa.movements.perCarton,
-                        perCarton,
-                        { if (!busy) perCarton = it },
-                        supporting = if (perCartonMissing) Fa.movements.perCartonNeeded else null,
-                        enabled = !busy,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    NumberField(
-                        Fa.movements.pieces,
-                        pieces,
-                        { if (!busy) pieces = it },
-                        enabled = !busy,
-                    )
+                    // چیدمان و برچسب‌ها مثل بخش «موجودی» فرم کالاست، فقط بدون
+                    // واژهٔ «موجودی» چون اینجا مقدار خودِ حرکت را می‌پرسیم.
+                    when (place) {
+                        OpeningPlace.Shop -> {
+                            NumberField(
+                                Fa.movements.shopShelf,
+                                pieces,
+                                { if (!busy) pieces = it },
+                                enabled = !busy,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(Fa.products.shopHasCartons, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        Fa.products.shopHasCartonsHint,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Switch(
+                                    checked = shopHasCartons,
+                                    onCheckedChange = { if (!busy) shopHasCartons = it },
+                                    enabled = !busy,
+                                )
+                            }
+                            if (shopHasCartons) {
+                                Spacer(Modifier.height(8.dp))
+                                NumberField(
+                                    Fa.movements.perCarton,
+                                    perCarton,
+                                    { if (!busy) perCarton = it },
+                                    supporting = if (perCartonMissing) Fa.movements.perCartonNeeded else null,
+                                    enabled = !busy,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                NumberField(
+                                    Fa.movements.cartons,
+                                    cartons,
+                                    { if (!busy) cartons = it },
+                                    enabled = !busy,
+                                )
+                            }
+                        }
+                        OpeningPlace.Warehouse -> {
+                            NumberField(
+                                Fa.movements.perCarton,
+                                perCarton,
+                                { if (!busy) perCarton = it },
+                                supporting = if (perCartonMissing) Fa.movements.perCartonNeeded else null,
+                                enabled = !busy,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            NumberField(
+                                Fa.movements.warehouseCartons,
+                                cartons,
+                                { if (!busy) cartons = it },
+                                enabled = !busy,
+                            )
+                        }
+                        OpeningPlace.Other -> {
+                            NumberField(
+                                otherQtyLabel,
+                                pieces,
+                                { if (!busy) pieces = it },
+                                enabled = !busy,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -516,19 +601,19 @@ fun MovementScreen(initialProductId: String, initialType: String, onDone: () -> 
                             style = MaterialTheme.typography.bodyLarge,
                         )
                         Row {
-                            OutlinedButton(onClick = { bump(-10) }, enabled = !busy) {
+                            OutlinedButton(onClick = { bump(-10) }, enabled = steppersEnabled) {
                                 Text(Fa.movements.stepMinusTen)
                             }
                             Spacer(Modifier.width(4.dp))
-                            OutlinedButton(onClick = { bump(-1) }, enabled = !busy) {
+                            OutlinedButton(onClick = { bump(-1) }, enabled = steppersEnabled) {
                                 Text(Fa.common.minusOne)
                             }
                             Spacer(Modifier.width(4.dp))
-                            OutlinedButton(onClick = { bump(1) }, enabled = !busy) {
+                            OutlinedButton(onClick = { bump(1) }, enabled = steppersEnabled) {
                                 Text(Fa.common.plusOne)
                             }
                             Spacer(Modifier.width(4.dp))
-                            OutlinedButton(onClick = { bump(10) }, enabled = !busy) {
+                            OutlinedButton(onClick = { bump(10) }, enabled = steppersEnabled) {
                                 Text(Fa.movements.stepPlusTen)
                             }
                         }

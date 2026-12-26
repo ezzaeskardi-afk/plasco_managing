@@ -171,6 +171,46 @@ class UnitsTest {
         assertEquals(3, openingPiecesFor(OpeningPlace.Other, 2, 3, 12))
         assertEquals(3, openingPiecesFor(OpeningPlace.Other, -2, 3, 12))
     }
+
+    @Test
+    fun `movement entry follows the source location like the product form`() {
+        // مغازه با کلید خاموش فقط قفسه؛ کارتن‌های تایپ‌شده نباید حساب شوند.
+        assertEquals(3, movementEntryPieces(OpeningPlace.Shop, false, 2, 3, 12))
+        // مغازه با کلید روشن: کارتن × تعداد در کارتن + قفسه.
+        assertEquals(27, movementEntryPieces(OpeningPlace.Shop, true, 2, 3, 12))
+        // انبار فقط کارتن × تعداد در کارتن؛ «عدد» و کلید مغازه اهمیتی ندارند.
+        assertEquals(24, movementEntryPieces(OpeningPlace.Warehouse, false, 2, 99, 12))
+        assertEquals(24, movementEntryPieces(OpeningPlace.Warehouse, true, 2, 99, 12))
+        // بقیهٔ مکان‌ها فقط عدد، حتی اگر کلید مغازه روشن باشد.
+        assertEquals(3, movementEntryPieces(OpeningPlace.Other, true, 2, 3, 12))
+        // «تعداد در کارتن» خالی = کارتن بی‌اثر؛ سقف مشترک رعایت می‌شود.
+        assertEquals(3, movementEntryPieces(OpeningPlace.Shop, true, 2, 3, 0))
+        assertEquals(MAX_QTY, movementEntryPieces(OpeningPlace.Warehouse, false, Int.MAX_VALUE, 0, Int.MAX_VALUE))
+        assertTrue(entryUsesCartons(OpeningPlace.Warehouse, false))
+        assertTrue(entryUsesCartons(OpeningPlace.Shop, true))
+        assertTrue(!entryUsesCartons(OpeningPlace.Shop, false))
+        assertTrue(!entryUsesCartons(OpeningPlace.Other, true))
+    }
+
+    @Test
+    fun `movement steppers bump the active unit and split cartons only when active`() {
+        // مغازه با کلید خاموش: فقط عدد کم/زیاد می‌شود؛ کارتن غیرفعال صفر برمی‌گردد.
+        assertEquals(PacksAndPieces(0, 5), bumpMovementEntry(OpeningPlace.Shop, false, 2, 3, 12, 2))
+        // مغازه با کلید روشن: جمع ۲۷ با +۱ می‌شود ۲ کارتن + ۴ عدد؛ با −۴ می‌شود ۱ کارتن + ۱۱ عدد.
+        assertEquals(PacksAndPieces(2, 4), bumpMovementEntry(OpeningPlace.Shop, true, 2, 3, 12, 1))
+        assertEquals(PacksAndPieces(1, 11), bumpMovementEntry(OpeningPlace.Shop, true, 2, 3, 12, -4))
+        // «تعداد در کارتن» نامعتبر: همه در عدد و کارتن‌های بی‌اثر پاک می‌شوند.
+        assertEquals(PacksAndPieces(0, 5), bumpMovementEntry(OpeningPlace.Shop, true, 2, 3, 0, 2))
+        // انبار واحد ورودش کارتن است؛ استپر خود کارتن را جلو/عقب می‌برد.
+        assertEquals(PacksAndPieces(3, 0), bumpMovementEntry(OpeningPlace.Warehouse, false, 2, 7, 12, 1))
+        assertEquals(PacksAndPieces(0, 0), bumpMovementEntry(OpeningPlace.Warehouse, false, 2, 7, 12, -10))
+        // بقیهٔ مکان‌ها فقط عدد؛ زیر صفر و بالای سقف بسته می‌شوند.
+        assertEquals(PacksAndPieces(0, 0), bumpMovementEntry(OpeningPlace.Other, true, 2, 1, 12, -5))
+        assertEquals(PacksAndPieces(0, 4), bumpMovementEntry(OpeningPlace.Other, true, 2, 1, 12, 3))
+        assertEquals(PacksAndPieces(MAX_QTY, 0), bumpMovementEntry(OpeningPlace.Warehouse, false, 0, 0, 12, Int.MAX_VALUE))
+        val capped = bumpMovementEntry(OpeningPlace.Shop, true, 2, 3, 12, Int.MAX_VALUE)
+        assertEquals(MAX_QTY, movementEntryPieces(OpeningPlace.Shop, true, capped.packs, capped.pieces, 12))
+    }
 }
 
 class CaretTest {

@@ -51,12 +51,24 @@ class AppContainer(context: Context) {
         error is DatabaseDowngradeException || error is SQLiteException
 
     /**
+     * Device-local drafts outlive the database file: after a replace/merge
+     * restore or a factory reset a stock-take count or a pending product photo
+     * from the old data could otherwise come back and land on the new data.
+     * Only persisted drafts are cleared; callers run this outside those screens.
+     */
+    suspend fun clearDeviceDrafts() {
+        withContext(Dispatchers.IO) { drafts.clearSync() }
+        photoDrafts.clearAll()
+    }
+
+    /**
      * Guarded factory reset for the boot error screen. The caller confirms that
      * a backup exists; after deletion the next open seeds the default locations
      * and settings, and `boot()` repopulates the in-memory hub.
      */
     suspend fun resetDatabaseAndBoot() {
         withContext(Dispatchers.IO) { db.resetDatabase() }
+        clearDeviceDrafts()
         costLock.lock()
         boot()
     }

@@ -62,6 +62,18 @@ class StockTakeDrafts(context: Context) {
         prefs.edit().remove(KEY).apply()
     }
 
+    /**
+     * مثل [clear] ولی منتظر می‌ماند تا حذف روی دیسک هم نوشته شود. مسیر بازیابی
+     * بکاپ و بازنشانی داده از این استفاده می‌کند تا اگر پردازه بلافاصله بعد از
+     * ثبت دادهٔ تازه بسته شد، پیش‌نویس قدیمی دوباره زنده نشود.
+     */
+    // commit به‌جای apply عمدی است: مسیر بازیابی/بازنشانی باید پیش از ادامه
+    // مطمئن باشد حذف روی دیسک هم نشسته، نه فقط در حافظهٔ همین پردازه.
+    @SuppressLint("UseKtx", "ApplySharedPref")
+    fun clearSync() {
+        prefs.edit().remove(KEY).commit()
+    }
+
     private companion object {
         const val KEY = "draft"
     }

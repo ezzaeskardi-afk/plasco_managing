@@ -9,6 +9,7 @@ keystore.properties
 *.iml
 .idea/
 .cxx/
+.kotlin/
 
 # فایل‌های موقتی آزمایش روی شبیه‌ساز (عکس صفحه، دامپ UI، دیتابیس کشیده‌شده)
 scr-*.png

@@ -300,6 +300,10 @@ fun DataScreen(onBack: () -> Unit) {
             container.appScope.launch {
                 try {
                     val result = container.backup.restore(file, mode, password)
+                    // Persisted drafts (stock-take counts, pending product photo)
+                    // were typed against the old data; both replace and merge can
+                    // change the shelves/products they belong to, so drop them.
+                    container.clearDeviceDrafts()
                     // A restored file can carry a different PIN (replace) or the
                     // same one (merge); never keep a session unlocked across it.
                     container.costLock.lock()

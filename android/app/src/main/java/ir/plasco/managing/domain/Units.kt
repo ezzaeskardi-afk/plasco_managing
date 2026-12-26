@@ -45,6 +45,56 @@ fun openingPiecesFor(place: OpeningPlace, cartons: Int, pieces: Int, packSize: I
     OpeningPlace.Other -> cartonPieces(0, packSize, pieces)
 }
 
+/** آیا در این مکان ورودی «کارتن» فعال است؟ انبار همیشه؛ مغازه فقط با کلید کارتن. */
+fun entryUsesCartons(place: OpeningPlace, shopHasCartons: Boolean): Boolean =
+    place == OpeningPlace.Warehouse || (place == OpeningPlace.Shop && shopHasCartons)
+
+/**
+ * تعداد کل ورودی فرم حرکت بر اساس مکان مبدأ: انبار کارتن × تعداد در کارتن،
+ * مغازه «قفسه» و فقط با کلید کارتن «کارتن × تعداد در کارتن + قفسه»، بقیه فقط عدد.
+ */
+fun movementEntryPieces(
+    place: OpeningPlace,
+    shopHasCartons: Boolean,
+    cartons: Int,
+    pieces: Int,
+    perCarton: Int,
+): Int = openingPiecesFor(
+    place,
+    if (entryUsesCartons(place, shopHasCartons)) cartons else 0,
+    pieces,
+    perCarton,
+)
+
+/**
+ * استپرهای ± روی ورودی حرکت. در انبار واحد ورود «کارتن» است و فیلد عدد ندارد،
+ * پس خود کارتن جلو/عقب می‌رود؛ در بقیهٔ مکان‌ها تعداد کل عوض می‌شود و اگر
+ * کارتن فعال و «تعداد در کارتن» معتبر باشد به کارتن + عدد باز می‌شکند.
+ * نتیجه: packs = کارتن (صفر برای پاک‌کردن فیلد) و pieces = عدد.
+ */
+fun bumpMovementEntry(
+    place: OpeningPlace,
+    shopHasCartons: Boolean,
+    cartons: Int,
+    pieces: Int,
+    perCarton: Int,
+    delta: Int,
+): PacksAndPieces {
+    if (place == OpeningPlace.Warehouse) {
+        val next = (cartons.toLong() + delta.toLong()).coerceIn(0L, MAX_QTY.toLong()).toInt()
+        return PacksAndPieces(next, 0)
+    }
+    val cartonsActive = entryUsesCartons(place, shopHasCartons)
+    val total = movementEntryPieces(place, shopHasCartons, cartons, pieces, perCarton)
+    val next = (total.toLong() + delta.toLong()).coerceIn(0L, MAX_QTY.toLong()).toInt()
+    if (cartonsActive && perCarton >= 2) {
+        val count = next / perCarton
+        return PacksAndPieces(count, next - count * perCarton)
+    }
+    // کارتن غیرفعال است؛ صفر یعنی صفحه نباید فیلد کارتن را نشان/تغییر دهد.
+    return PacksAndPieces(0, next)
+}
+
 /** یک تعداد کل را به بسته + عدد می‌شکند. packSize = ۱ فقط عدد می‌دهد. */
 fun splitPieces(total: Int, packSize: Int): PacksAndPieces {
     val size = if (packSize >= 1) packSize else 1

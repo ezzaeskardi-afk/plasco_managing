@@ -54,6 +54,18 @@ class PhotoDraftStore(private val dir: File) {
         withContext(Dispatchers.IO) { deleteDraft(key) }
     }
 
+    /**
+     * پاک‌کردن همهٔ پیش‌نویس‌های عکس. بعد از بازیابی بکاپ یا بازنشانی داده‌ها
+     * لازم است: عکسِ ذخیره‌نشده متعلق به دادهٔ قبلی است و نباید روی دادهٔ تازه
+     * بنشیند. (clearOthers با کلید خالی کار نمی‌کند چون کلید خالی به «draft»
+     * نگاشت می‌شود و فایل draft-<key>.bin را نگه می‌دارد.)
+     */
+    suspend fun clearAll(): Unit = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            for (file in dir.listFiles().orEmpty()) file.delete()
+        }
+    }
+
     /** با شروع فرم برای یک کالا، پیش‌نویس‌های رهاشدهٔ کالاهای قبلی پاک می‌شوند. */
     suspend fun clearOthers(keepKey: String) = mutex.withLock {
         withContext(Dispatchers.IO) {

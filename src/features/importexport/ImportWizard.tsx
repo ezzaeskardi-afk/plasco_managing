@@ -172,8 +172,8 @@ export function ImportWizard() {
           <input
             id="import-file"
             type="file"
-            accept=".xlsx,.xlsm,.csv,text/csv"
-            className="hidden"
+            accept=".xlsx,.xlsm,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel.sheet.macroEnabled.12"
+            className="sr-only"
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (file) void pickFile(file);

@@ -1,7 +1,7 @@
 import * as ExcelJS from 'exceljs';
 import { strFromU8, unzipSync } from 'fflate';
-import { describe, expect, it } from 'vitest';
-import { buildWorkbook, readTableFile } from './spreadsheet';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildWorkbook, readTableFile, saveBlob } from './spreadsheet';
 
 function readBlob(blob: Blob): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
@@ -122,5 +122,122 @@ describe('readTableFile', () => {
     const table = await readTableFile(fileFromBlob(blob, 'گزارش.xlsx'));
     expect(table.headers).toEqual(['نام', 'نام ۲', 'کد']);
     expect(table.rows).toEqual([{ نام: 'ظرف', 'نام ۲': 'سبد', کد: 'P-1' }]);
+  });
+
+  it('reads a CSV with a BOM when Blob.text is unavailable (older iOS Safari)', async () => {
+    const file = new File(['\uFEFFنام,قیمت\r\nظرف غذا,۱۲۵۰۰۰\r\n'], 'list.csv', {
+      type: 'text/csv',
+    });
+    Object.defineProperty(file, 'text', { value: undefined });
+
+    const table = await readTableFile(file);
+    expect(table.headers).toEqual(['نام', 'قیمت']);
+    expect(table.rows).toEqual([{ نام: 'ظرف غذا', قیمت: '۱۲۵۰۰۰' }]);
+  });
+
+  it('reads an xlsx when Blob.arrayBuffer is unavailable (older iOS Safari)', async () => {
+    const blob = await buildWorkbook([
+      { name: 'کالاها', header: ['نام'], rows: [['ظرف غذا']] },
+    ]);
+    const file = new File([new Uint8Array(await readBlob(blob))], 'کالاها.xlsx');
+    Object.defineProperty(file, 'arrayBuffer', { value: undefined });
+
+    const table = await readTableFile(file);
+    expect(table.headers).toEqual(['نام']);
+    expect(table.rows).toEqual([{ نام: 'ظرف غذا' }]);
+  });
+});
+
+describe('saveBlob', () => {
+  const nav = navigator as Navigator & {
+    share?: (data: { files: File[]; title?: string }) => Promise<void>;
+    canShare?: (data: { files?: File[] }) => boolean;
+  };
+  const createDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+  const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+
+  function stubShare(share: typeof nav.share, canShare = true) {
+    Object.defineProperty(nav, 'share', { value: share, configurable: true, writable: true });
+    Object.defineProperty(nav, 'canShare', {
+      value: () => canShare,
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  function stubDownload() {
+    const create = vi.fn(() => 'blob:plasco');
+    const revoke = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: create,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: revoke,
+      configurable: true,
+      writable: true,
+    });
+    let connectedAtClick = false;
+    let downloadName = '';
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        connectedAtClick = this.isConnected;
+        downloadName = this.download;
+      });
+    return { create, click, state: () => ({ connectedAtClick, downloadName }) };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (nav as { share?: unknown }).share;
+    delete (nav as { canShare?: unknown }).canShare;
+    if (createDescriptor) Object.defineProperty(URL, 'createObjectURL', createDescriptor);
+    else delete (URL as { createObjectURL?: unknown }).createObjectURL;
+    if (revokeDescriptor) Object.defineProperty(URL, 'revokeObjectURL', revokeDescriptor);
+    else delete (URL as { revokeObjectURL?: unknown }).revokeObjectURL;
+  });
+
+  it('shares the file through the native sheet when the phone supports it', async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    stubShare(share);
+    const result = await saveBlob(new Blob(['x'], { type: 'application/zip' }), 'plasco-backup.zip');
+    expect(result).toBe('shared');
+    const shared = share.mock.calls[0]?.[0] as { files: File[]; title: string };
+    expect(shared.files[0]?.name).toBe('plasco-backup.zip');
+    expect(shared.files[0]?.type).toBe('application/zip');
+    expect(shared.title).toBe('plasco-backup.zip');
+  });
+
+  it('treats closing the share sheet as a cancel, not as a hidden download', async () => {
+    stubShare(vi.fn().mockRejectedValue(new DOMException('cancelled', 'AbortError')));
+    const create = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: create,
+      configurable: true,
+      writable: true,
+    });
+    const result = await saveBlob(new Blob(['x']), 'plasco-products.xlsx');
+    expect(result).toBe('cancelled');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('downloads through an attached anchor when sharing is unavailable', async () => {
+    stubShare(vi.fn(), false);
+    const download = stubDownload();
+    const result = await saveBlob(new Blob(['x']), 'plasco-products.csv');
+    expect(result).toBe('downloaded');
+    expect(download.create).toHaveBeenCalledTimes(1);
+    expect(download.state()).toEqual({ connectedAtClick: true, downloadName: 'plasco-products.csv' });
+    expect(document.querySelectorAll('a[download]')).toHaveLength(0);
+  });
+
+  it('falls back to the download when the share call itself is refused', async () => {
+    stubShare(vi.fn().mockRejectedValue(new DOMException('not allowed', 'NotAllowedError')));
+    const download = stubDownload();
+    const result = await saveBlob(new Blob(['x']), 'plasco-backup.zip');
+    expect(result).toBe('downloaded');
+    expect(download.click).toHaveBeenCalledTimes(1);
   });
 });

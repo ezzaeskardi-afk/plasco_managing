@@ -73,6 +73,7 @@ export function MorePage() {
   const [canInstallNow, setCanInstallNow] = useState(canInstall());
   const [installed, setInstalled] = useState(isStandalone());
   const [persistState, setPersistState] = useState<PersistState | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
 
   useEffect(() => {
     void readPersistState().then(setPersistState);
@@ -97,6 +98,25 @@ export function MorePage() {
   const install = async () => {
     if (await promptInstall()) toastSuccess(fa.settings.installDone);
     setCanInstallNow(canInstall());
+  };
+
+  const quickBackup = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const { blob } = await createBackup();
+      const saved = await saveBlob(
+        blob,
+        `plasco-backup-${new Date().toISOString().slice(0, 10)}.zip`,
+      );
+      if (saved === 'cancelled') return;
+      await update({ lastBackupAt: Date.now() });
+      toastSuccess(fa.importexport.backupCreate);
+    } catch (error) {
+      toastError(fa.errors.backupFailed, error instanceof Error ? error.message : undefined);
+    } finally {
+      setBackupBusy(false);
+    }
   };
 
   return (
@@ -166,20 +186,7 @@ export function MorePage() {
           {settings.lastBackupAt ? formatJalali(settings.lastBackupAt) : fa.importexport.never}
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            onClick={() => {
-              void createBackup()
-                .then(async ({ blob }) => {
-                  await saveBlob(blob, `plasco-backup-${new Date().toISOString().slice(0, 10)}.zip`);
-                  await update({ lastBackupAt: Date.now() });
-                  toastSuccess(fa.importexport.backupCreate);
-                })
-                .catch((error: unknown) => {
-                  toastError(fa.errors.backupFailed, error instanceof Error ? error.message : undefined);
-                });
-            }}
-          >
+          <Button size="sm" disabled={backupBusy} onClick={() => void quickBackup()}>
             <Download className="size-4" />
             {fa.importexport.backupCreate}
           </Button>

@@ -3,8 +3,11 @@ import { normalizeFa, normalizeTokens, toLatinDigits, toPersianDigits } from './
 import { MAX_QTY, parseIntegerInput, parseNumberInput } from './numbers';
 import { compactParts, displayProductName, formatCompact, formatMoney, formatNumber } from './format';
 import {
+  bumpMovementEntry,
   describePieces,
   cartonPieces,
+  entryUsesCartons,
+  movementEntryPieces,
   openingPiecesFor,
   openingPlaceOf,
   piecesFrom,
@@ -200,6 +203,50 @@ describe('openingPlaceOf', () => {
     expect(openingPiecesFor('warehouse', 2, 3, 12)).toBe(24);
     expect(openingPiecesFor('other', 2, 3, 12)).toBe(3);
     expect(openingPiecesFor('other', -2, 3, 12)).toBe(3);
+  });
+});
+
+describe('movement entry', () => {
+  it('follows the source location like the product form', () => {
+    // Shop with the switch off: shelf pieces only; typed cartons are ignored.
+    expect(movementEntryPieces('shop', false, 2, 3, 12)).toBe(3);
+    // Shop with the switch on: cartons × per-carton + shelf pieces.
+    expect(movementEntryPieces('shop', true, 2, 3, 12)).toBe(27);
+    // Warehouse: cartons × per-carton only; pieces and the shop switch are ignored.
+    expect(movementEntryPieces('warehouse', false, 2, 99, 12)).toBe(24);
+    expect(movementEntryPieces('warehouse', true, 2, 99, 12)).toBe(24);
+    // Other places: pieces only, even with the shop switch on.
+    expect(movementEntryPieces('other', true, 2, 3, 12)).toBe(3);
+    // Blank per-carton makes cartons ineffective; the shared ceiling still applies.
+    expect(movementEntryPieces('shop', true, 2, 3, 0)).toBe(3);
+    expect(
+      movementEntryPieces('warehouse', false, Number.MAX_SAFE_INTEGER, 0, Number.MAX_SAFE_INTEGER),
+    ).toBe(MAX_QTY);
+    expect(entryUsesCartons('warehouse', false)).toBe(true);
+    expect(entryUsesCartons('shop', true)).toBe(true);
+    expect(entryUsesCartons('shop', false)).toBe(false);
+    expect(entryUsesCartons('other', true)).toBe(false);
+  });
+
+  it('bumps the active unit and splits cartons only when active', () => {
+    // Shop with the switch off: only pieces change; the hidden carton field clears.
+    expect(bumpMovementEntry('shop', false, 2, 3, 12, 2)).toEqual({ packs: 0, pieces: 5 });
+    // Shop with the switch on: total 27 +1 → 2 cartons + 4 pieces; −4 → 1 carton + 11 pieces.
+    expect(bumpMovementEntry('shop', true, 2, 3, 12, 1)).toEqual({ packs: 2, pieces: 4 });
+    expect(bumpMovementEntry('shop', true, 2, 3, 12, -4)).toEqual({ packs: 1, pieces: 11 });
+    // Invalid per-carton: everything counts as pieces and ineffective cartons clear.
+    expect(bumpMovementEntry('shop', true, 2, 3, 0, 2)).toEqual({ packs: 0, pieces: 5 });
+    // Warehouse steps the carton count itself; pieces are ignored.
+    expect(bumpMovementEntry('warehouse', false, 2, 7, 12, 1)).toEqual({ packs: 3, pieces: 0 });
+    expect(bumpMovementEntry('warehouse', false, 2, 7, 12, -10)).toEqual({ packs: 0, pieces: 0 });
+    // Other places step pieces; below zero and above the ceiling clamp.
+    expect(bumpMovementEntry('other', true, 2, 1, 12, -5)).toEqual({ packs: 0, pieces: 0 });
+    expect(bumpMovementEntry('other', true, 2, 1, 12, 3)).toEqual({ packs: 0, pieces: 4 });
+    expect(
+      bumpMovementEntry('warehouse', false, 0, 0, 12, Number.MAX_SAFE_INTEGER),
+    ).toEqual({ packs: MAX_QTY, pieces: 0 });
+    const capped = bumpMovementEntry('shop', true, 2, 3, 12, Number.MAX_SAFE_INTEGER);
+    expect(movementEntryPieces('shop', true, capped.packs, capped.pieces, 12)).toBe(MAX_QTY);
   });
 });
 

@@ -151,15 +151,24 @@ export function DataPage() {
       const productMap = new Map(
         [...products, ...deletedProducts].map((product) => [product.id, product]),
       );
+      const locationSort = new Map(locations.map((l) => [l.id, l.sort]));
       const levelRows = levels
         .filter((level) => level.qty !== 0)
-        .map((level) => [
-          productMap.get(level.productId)?.code ?? '',
-          productMap.get(level.productId)?.name ?? '',
-          locationMap.get(level.locationId) ?? '',
-          level.bin ?? '',
-          level.qty,
-        ]);
+        .map((level) => ({
+          code: productMap.get(level.productId)?.code ?? '',
+          name: productMap.get(level.productId)?.name ?? '',
+          location: locationMap.get(level.locationId) ?? '',
+          locationSort: locationSort.get(level.locationId) ?? Number.MAX_SAFE_INTEGER,
+          bin: level.bin ?? '',
+          qty: level.qty,
+        }))
+        .sort(
+          (a, b) =>
+            a.code.localeCompare(b.code, 'en', { numeric: true }) ||
+            a.locationSort - b.locationSort ||
+            a.bin.localeCompare(b.bin, 'fa'),
+        )
+        .map((row) => [row.code, row.name, row.location, row.bin, row.qty]);
 
       if (kind === 'xlsx') {
         const stampDate = formatJalali(Date.now());
@@ -179,12 +188,12 @@ export function DataPage() {
             rows: levelRows,
           },
         ]);
-        await saveBlob(blob, `plasco-products-${stamp()}.xlsx`);
-        toastSuccess(fa.importexport.exportExcel);
+        const saved = await saveBlob(blob, `plasco-products-${stamp()}.xlsx`);
+        if (saved !== 'cancelled') toastSuccess(fa.importexport.exportExcel);
       } else {
         const blob = buildCsv(productHeader, productRows);
-        await saveBlob(blob, `plasco-products-${stamp()}.csv`);
-        toastSuccess(fa.importexport.exportCsv);
+        const saved = await saveBlob(blob, `plasco-products-${stamp()}.csv`);
+        if (saved !== 'cancelled') toastSuccess(fa.importexport.exportCsv);
       }
     } catch (error) {
       toastError(fa.errors.title, error instanceof Error ? error.message : undefined);
@@ -198,7 +207,10 @@ export function DataPage() {
     try {
       const password = backupPassword.trim() || undefined;
       const { blob, summary } = await createBackup(db, { password });
-      await saveBlob(blob, `plasco-backup-${stamp()}.zip`);
+      const saved = await saveBlob(blob, `plasco-backup-${stamp()}.zip`);
+      // Closing the share sheet means the file never left the device: do not
+      // stamp «آخرین بکاپ» or claim success.
+      if (saved === 'cancelled') return;
       await update({ lastBackupAt: Date.now() });
       setBackupPassword('');
       toastSuccess(
@@ -410,8 +422,8 @@ export function DataPage() {
           <input
             id="restore-file"
             type="file"
-            accept=".zip,.plsc,application/zip,application/octet-stream"
-            className="hidden"
+            accept=".zip,.plsc,application/zip,application/x-zip-compressed,application/octet-stream"
+            className="sr-only"
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (file) void restore(file);

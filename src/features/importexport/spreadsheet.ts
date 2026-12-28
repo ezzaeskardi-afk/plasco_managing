@@ -72,10 +72,32 @@ function findHeaderRow(sheet: ExcelJS.Worksheet): HeaderRow {
   return { rowNumber: chosen, headers };
 }
 
+/** Older WebKit has no Blob.arrayBuffer(); FileReader is the portable fallback. */
+function readBlobBytes(blob: Blob): Promise<ArrayBuffer> {
+  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(new FileUnreadableError());
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+/** Older WebKit has no Blob.text(); FileReader is the portable fallback. */
+function readBlobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') return blob.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(new FileUnreadableError());
+    reader.readAsText(blob);
+  });
+}
+
 /** Reads .csv with papaparse and .xlsx/.xlsm with exceljs (legacy .xls is not supported). */
 export async function readTableFile(file: File): Promise<ParsedTable> {
   if (/\.csv$/i.test(file.name)) {
-    const text = await file.text();
+    const text = await readBlobText(file);
     const parsed = Papa.parse<Row>(text.replace(/^\uFEFF/, ''), {
       header: true,
       skipEmptyLines: 'greedy',
@@ -89,7 +111,7 @@ export async function readTableFile(file: File): Promise<ParsedTable> {
   const Excel = await loadExcel();
   const workbook = new Excel.Workbook();
   try {
-    await workbook.xlsx.load(await file.arrayBuffer());
+    await workbook.xlsx.load(await readBlobBytes(file));
   } catch {
     throw new FileUnreadableError();
   }
@@ -265,23 +287,46 @@ export function buildCsv(header: readonly string[], rows: ReadonlyArray<Readonly
   return new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
 }
 
-/** Saves a blob, preferring the iOS-safe Share Sheet when the file is large. */
-export async function saveBlob(blob: Blob, filename: string): Promise<'shared' | 'downloaded'> {
+export type SaveOutcome = 'shared' | 'downloaded' | 'cancelled';
+
+/**
+ * Saves a blob. Phones (iOS Safari in particular) get the native Share Sheet
+ * when it can carry files, so the file can go to Files / AirDrop / Drive;
+ * closing that sheet is a real cancel and must not silently start a second
+ * download. Otherwise the file downloads through an anchor attached to the
+ * document (older Safari ignores a click on a detached anchor).
+ */
+export async function saveBlob(blob: Blob, filename: string): Promise<SaveOutcome> {
   const file = new File([blob], filename, { type: blob.type });
   const nav = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
-  if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
+  let canShareFiles = false;
+  if (typeof nav.share === 'function' && typeof nav.canShare === 'function') {
+    try {
+      canShareFiles = nav.canShare({ files: [file] });
+    } catch {
+      canShareFiles = false;
+    }
+  }
+  if (canShareFiles) {
     try {
       await nav.share({ files: [file], title: filename });
       return 'shared';
-    } catch {
-      // Fall through to the download path when the user cancels or sharing fails.
+    } catch (error) {
+      // DOMException may not inherit Error in every engine, so read `name` loosely.
+      if ((error as { name?: unknown } | null)?.name === 'AbortError') return 'cancelled';
+      // Any other failure (for example share not allowed after a long build) falls back.
     }
   }
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
+  link.rel = 'noopener';
+  link.style.display = 'none';
+  document.body.appendChild(link);
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  link.remove();
+  // Large backups on a phone can take a while to finish from the blob URL.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return 'downloaded';
 }

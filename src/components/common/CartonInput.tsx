@@ -1,159 +1,189 @@
 import { Minus, Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
 import { Input, Label } from '@/components/ui/input';
+import { Switch } from '@/components/ui/misc';
 import { StepButton } from '@/components/common/QuantityInput';
 import { formatQty } from '@/domain/format';
-import { toPersianDigits } from '@/domain/normalizeFa';
 import { parseIntegerInput } from '@/domain/numbers';
-import { cartonPieces } from '@/domain/units';
+import { entryUsesCartons, movementEntryPieces, type OpeningPlace } from '@/domain/units';
 import { fa } from '@/i18n/fa';
 
 export interface CartonInputProps {
-  /** Total pieces (single source of truth). */
-  value: number;
-  onChange: (pieces: number) => void;
-  /** Pieces per carton already known from the product (۱ = not a carton item). */
-  packSize: number;
-  /** Fired when the user edits «تعداد در کارتن» themselves; null when cleared. */
-  onPerCartonChange?: (size: number | null) => void;
+  /** Source location of the movement; fields follow it like the product form. */
+  place: OpeningPlace;
+  locationName: string;
+  shopHasCartons: boolean;
+  onShopHasCartonsChange: (value: boolean) => void;
+  cartons: string;
+  perCarton: string;
+  pieces: string;
+  onCartonsChange: (value: string) => void;
+  onPerCartonChange: (value: string) => void;
+  onPiecesChange: (value: string) => void;
+  onBump: (delta: number) => void;
   idPrefix?: string;
   steppers?: boolean;
   disabled?: boolean;
 }
 
 /**
- * Stock comes in cartons: the shopkeeper types «تعداد کارتن» × «تعداد در کارتن»
- * plus loose «عدد»; only the total in pieces is stored (AGENTS.md section 6).
- * A product without a carton size just uses the «عدد» field.
+ * Quantity entry for a movement, following the source shelf like the new-product
+ * form: the shop asks for shelf pieces and opt-in cartons, the warehouse for
+ * cartons × per-carton, any other place for pieces. Only the total in pieces is
+ * stored (AGENTS.md section 6).
  */
 export function CartonInput({
-  value,
-  onChange,
-  packSize,
+  place,
+  locationName,
+  shopHasCartons,
+  onShopHasCartonsChange,
+  cartons,
+  perCarton,
+  pieces,
+  onCartonsChange,
   onPerCartonChange,
+  onPiecesChange,
+  onBump,
   idPrefix = 'qty',
   steppers = true,
   disabled = false,
 }: CartonInputProps) {
-  const [cartons, setCartons] = useState('');
-  const [perCarton, setPerCarton] = useState(packSize > 1 ? String(packSize) : '');
-  const [pieces, setPieces] = useState('');
-  const lastValue = useRef<number | null>(null);
+  const cartonsEntered = parseIntegerInput(cartons) ?? 0;
+  const perCartonEntered = parseIntegerInput(perCarton) ?? 0;
+  const piecesEntered = parseIntegerInput(pieces) ?? 0;
+  const total = movementEntryPieces(
+    place,
+    shopHasCartons,
+    cartonsEntered,
+    piecesEntered,
+    perCartonEntered,
+  );
+  const cartonsActive = entryUsesCartons(place, shopHasCartons);
+  const missingPer =
+    cartonsActive && (place === 'warehouse' || cartonsEntered > 0) && perCartonEntered < 2;
+  const steppersEnabled = !disabled && (place !== 'warehouse' || perCartonEntered >= 2);
 
-  const emit = (nextCartons: string, nextPerCarton: string, nextPieces: string) => {
-    setCartons(nextCartons);
-    setPerCarton(nextPerCarton);
-    setPieces(nextPieces);
-    const total = cartonPieces(
-      parseIntegerInput(nextCartons) ?? 0,
-      parseIntegerInput(nextPerCarton) ?? 0,
-      parseIntegerInput(nextPieces) ?? 0,
-    );
-    lastValue.current = total;
-    onChange(total);
-  };
+  const piecesField = (label: string) => (
+    <div>
+      <Label htmlFor={`${idPrefix}-pieces`}>{label}</Label>
+      <Input
+        id={`${idPrefix}-pieces`}
+        inputMode="numeric"
+        value={pieces}
+        placeholder="۰"
+        disabled={disabled}
+        onChange={(event) => onPiecesChange(event.target.value)}
+      />
+    </div>
+  );
 
-  // The steppers (and anything else) change the total from outside: split it
-  // back into cartons + loose pieces so the fields keep adding up to it.
-  useEffect(() => {
-    if (lastValue.current === value) return;
-    lastValue.current = value;
-    const size = parseIntegerInput(perCarton);
-    if (size != null && size >= 2) {
-      const count = Math.floor(Math.max(0, value) / size);
-      const loose = Math.max(0, value) - count * size;
-      setCartons(count === 0 ? '' : String(count));
-      setPieces(loose === 0 ? '' : String(loose));
-    } else {
-      setCartons('');
-      setPieces(value > 0 ? String(value) : '');
-    }
-  }, [value, perCarton]);
+  const perCartonField = (
+    <div>
+      <Label htmlFor={`${idPrefix}-per`}>{fa.stock.perCarton}</Label>
+      <Input
+        id={`${idPrefix}-per`}
+        inputMode="numeric"
+        value={perCarton}
+        placeholder="۰"
+        disabled={disabled}
+        onChange={(event) => onPerCartonChange(event.target.value)}
+      />
+      {missingPer ? (
+        <p className="mt-1 text-[0.8rem] text-low">{fa.stock.perCartonNeeded}</p>
+      ) : null}
+    </div>
+  );
 
-  const bump = (delta: number) => {
-    if (disabled) return;
-    const next = Math.max(0, value + delta);
-    const size = parseIntegerInput(perCarton);
-    if (size != null && size >= 2) {
-      const count = Math.floor(next / size);
-      const loose = next - count * size;
-      emit(count === 0 ? '' : String(count), perCarton, loose === 0 ? '' : String(loose));
-    } else {
-      emit('', perCarton, next === 0 ? '' : String(next));
-    }
-  };
-
-  const cartonCount = parseIntegerInput(cartons) ?? 0;
-  const perCount = parseIntegerInput(perCarton) ?? 0;
-  const missingPer = cartonCount > 0 && perCount < 2;
+  const cartonsField = (label: string) => (
+    <div>
+      <Label htmlFor={`${idPrefix}-cartons`}>{label}</Label>
+      <Input
+        id={`${idPrefix}-cartons`}
+        inputMode="numeric"
+        value={cartons}
+        placeholder="۰"
+        disabled={disabled}
+        onChange={(event) => onCartonsChange(event.target.value)}
+      />
+    </div>
+  );
 
   return (
     <div>
-      <div className="grid grid-cols-3 gap-2">
-        <div>
-          <Label htmlFor={`${idPrefix}-cartons`}>{fa.stock.cartons}</Label>
-          <Input
-            id={`${idPrefix}-cartons`}
-            inputMode="numeric"
-            value={cartons}
-            placeholder="۰"
-            disabled={disabled}
-            onChange={(event) => emit(event.target.value, perCarton, pieces)}
-          />
-        </div>
-        <div>
-          <Label htmlFor={`${idPrefix}-per`}>{fa.stock.perCarton}</Label>
-          <Input
-            id={`${idPrefix}-per`}
-            inputMode="numeric"
-            value={perCarton}
-            placeholder={packSize > 1 ? toPersianDigits(String(packSize)) : '۰'}
-            disabled={disabled}
-            onChange={(event) => {
-              const raw = event.target.value;
-              emit(cartons, raw, pieces);
-              // Always report the field, so clearing it drops a previously typed
-              // carton size before submit can save it onto the product.
-              onPerCartonChange?.(parseIntegerInput(raw));
-            }}
-          />
-        </div>
-        <div>
-          <Label htmlFor={`${idPrefix}-pieces`}>{fa.stock.pieces}</Label>
-          <Input
-            id={`${idPrefix}-pieces`}
-            inputMode="numeric"
-            value={pieces}
-            placeholder="۰"
-            disabled={disabled}
-            onChange={(event) => emit(cartons, perCarton, event.target.value)}
-          />
-        </div>
+      <div className="space-y-4">
+        {place === 'shop' ? (
+          <>
+            {piecesField(fa.stock.shopShelf)}
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <Label htmlFor={`${idPrefix}-shop-cartons`}>{fa.products.shopHasCartons}</Label>
+                <p className="mb-0 mt-1 text-[0.85rem] text-crate">
+                  {fa.products.shopHasCartonsHint}
+                </p>
+              </div>
+              <Switch
+                id={`${idPrefix}-shop-cartons`}
+                checked={shopHasCartons}
+                onCheckedChange={onShopHasCartonsChange}
+                label={fa.products.shopHasCartons}
+                disabled={disabled}
+              />
+            </div>
+            {shopHasCartons ? (
+              <>
+                {perCartonField}
+                {cartonsField(fa.stock.cartons)}
+              </>
+            ) : null}
+          </>
+        ) : place === 'warehouse' ? (
+          <>
+            {perCartonField}
+            {cartonsField(fa.stock.warehouseCartons)}
+          </>
+        ) : (
+          piecesField(
+            locationName
+              ? fa.stock.atLocation.replace('{location}', locationName)
+              : fa.stock.pieces,
+          )
+        )}
       </div>
 
-      {missingPer ? (
-        <p className="mt-2 text-[0.8rem] text-low">{fa.stock.perCartonNeeded}</p>
-      ) : null}
-
-      <div className="mt-3 flex items-center justify-between gap-3">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <p className="text-crate">
           {fa.stock.liveTotal}:{' '}
-          <span className="tnum font-extrabold text-ink">{formatQty(value)}</span>{' '}
+          <span className="tnum font-extrabold text-ink">{formatQty(total)}</span>{' '}
           <span className="text-[0.9rem]">{fa.common.pieces}</span>
         </p>
         {steppers ? (
           <div className="flex items-center gap-2">
-            <StepButton label={fa.stock.pieces} disabled={disabled} onClick={() => bump(-10)}>
+            <StepButton
+              label={fa.stock.pieces}
+              disabled={!steppersEnabled}
+              onClick={() => onBump(-10)}
+            >
               <Minus className="size-4" />
               <span className="tnum">۱۰</span>
             </StepButton>
-            <StepButton label={fa.stock.pieces} disabled={disabled} onClick={() => bump(-1)}>
+            <StepButton
+              label={fa.stock.pieces}
+              disabled={!steppersEnabled}
+              onClick={() => onBump(-1)}
+            >
               <Minus className="size-4" />
             </StepButton>
-            <StepButton label={fa.stock.pieces} disabled={disabled} onClick={() => bump(1)}>
+            <StepButton
+              label={fa.stock.pieces}
+              disabled={!steppersEnabled}
+              onClick={() => onBump(1)}
+            >
               <Plus className="size-4" />
             </StepButton>
-            <StepButton label={fa.stock.pieces} disabled={disabled} onClick={() => bump(10)}>
+            <StepButton
+              label={fa.stock.pieces}
+              disabled={!steppersEnabled}
+              onClick={() => onBump(10)}
+            >
               <Plus className="size-4" />
               <span className="tnum">۱۰</span>
             </StepButton>

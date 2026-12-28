@@ -39,11 +39,13 @@ export function Switch({
   onCheckedChange,
   label,
   id,
+  disabled = false,
 }: {
   checked: boolean;
   onCheckedChange: (value: boolean) => void;
   label: string;
   id?: string;
+  disabled?: boolean;
 }) {
   return (
     <SwitchPrimitive.Root
@@ -51,7 +53,8 @@ export function Switch({
       checked={checked}
       onCheckedChange={onCheckedChange}
       aria-label={label}
-      className="relative h-8 w-14 shrink-0 rounded-full border border-line bg-frost data-[state=checked]:bg-basin"
+      disabled={disabled}
+      className="relative h-8 w-14 shrink-0 rounded-full border border-line bg-frost disabled:opacity-50 data-[state=checked]:bg-basin"
     >
       <SwitchPrimitive.Thumb className="block size-6 translate-x-1 rounded-full bg-paper shadow-none transition-none data-[state=checked]:-translate-x-7" />
     </SwitchPrimitive.Root>

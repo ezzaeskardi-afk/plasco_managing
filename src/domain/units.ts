@@ -62,6 +62,60 @@ export function openingPiecesFor(
   return cartonPieces(0, packSize, pieces);
 }
 
+/** Whether the movement entry for this shelf includes cartons. */
+export function entryUsesCartons(place: OpeningPlace, shopHasCartons: boolean): boolean {
+  return place === 'warehouse' || (place === 'shop' && shopHasCartons);
+}
+
+/**
+ * Total pieces for a movement entry based on its source shelf: the warehouse
+ * counts cartons × per-carton, the shop shelf pieces (plus cartons only when
+ * its switch is on), any other place pieces only. Mirrors Android `Units.kt`.
+ */
+export function movementEntryPieces(
+  place: OpeningPlace,
+  shopHasCartons: boolean,
+  cartons: number,
+  pieces: number,
+  perCarton: number,
+): number {
+  return openingPiecesFor(
+    place,
+    entryUsesCartons(place, shopHasCartons) ? cartons : 0,
+    pieces,
+    perCarton,
+  );
+}
+
+/**
+ * ± steppers for the movement entry: the warehouse steps the carton count
+ * itself; other shelves step the total and, when cartons are active with a
+ * valid per-carton size, split it back into cartons + loose pieces. `packs`
+ * (cartons) is 0 when the carton field should be cleared/hidden.
+ */
+export function bumpMovementEntry(
+  place: OpeningPlace,
+  shopHasCartons: boolean,
+  cartons: number,
+  pieces: number,
+  perCarton: number,
+  delta: number,
+): PacksAndPieces {
+  const c = Number.isFinite(cartons) ? Math.max(0, Math.round(cartons)) : 0;
+  const d = Number.isFinite(delta) ? Math.round(delta) : 0;
+  if (place === 'warehouse') {
+    return { packs: Math.min(MAX_QTY, Math.max(0, c + d)), pieces: 0 };
+  }
+  const total = movementEntryPieces(place, shopHasCartons, c, pieces, perCarton);
+  const next = Math.min(MAX_QTY, Math.max(0, total + d));
+  const size = Number.isFinite(perCarton) ? Math.round(perCarton) : 0;
+  if (entryUsesCartons(place, shopHasCartons) && size >= 2) {
+    const count = Math.floor(next / size);
+    return { packs: count, pieces: next - count * size };
+  }
+  return { packs: 0, pieces: next };
+}
+
 /** Short Persian-ish text for a quantity, e.g. "۳ کارتن + ۴". */
 export function describePieces(total: number, packSize: number, packLabel: string): string {
   const { packs, pieces } = splitPieces(total, packSize);

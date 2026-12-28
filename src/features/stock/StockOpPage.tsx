@@ -25,6 +25,13 @@ import { matchProductByBarcode } from '@/domain/barcode';
 import { clampInt, MAX_QTY, parseIntegerInput } from '@/domain/numbers';
 import { buildSearchIndex, searchIndex } from '@/domain/search';
 import { displayProductName, formatQty } from '@/domain/format';
+import {
+  bumpMovementEntry,
+  entryUsesCartons,
+  movementEntryPieces,
+  openingPlaceOf,
+  type OpeningPlace,
+} from '@/domain/units';
 import { fa } from '@/i18n/fa';
 import { toastError, toastSuccess, toastUndo } from '@/lib/toast';
 import { ProductThumb } from '@/features/products/ProductThumb';
@@ -78,21 +85,61 @@ export function StockOpPage() {
   const [term, setTerm] = useState('');
   const [locationId, setLocationId] = useState('');
   const [toLocationId, setToLocationId] = useState('');
-  const [qty, setQty] = useState(0);
-  const [entryPackSize, setEntryPackSize] = useState<number | null>(null);
+  const [cartonsText, setCartonsText] = useState('');
+  const [perCartonText, setPerCartonText] = useState('');
+  const [piecesText, setPiecesText] = useState('');
+  const [shopHasCartons, setShopHasCartons] = useState(false);
   const [targetQty, setTargetQty] = useState('');
   const [currentQty, setCurrentQty] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
-  // هر تغییری که کاربر در فرم داده (کالا، مکان، تعداد، توضیح) و هنوز ثبت
-  // نشده؛ همان قرارداد محافظ «تغییر ذخیره‌نشده» فرم کالا و شمارش انبار.
-  const [dirty, setDirty] = useState(false);
+  // Automatic starting picks (first location and destination) are the clean
+  // baseline; only a real change by the user counts as dirty (like Android).
+  const [baseLocationId, setBaseLocationId] = useState('');
+  const [baseToLocationId, setBaseToLocationId] = useState('');
 
   const product = useMemo(
     () => (products ?? []).find((p) => p.id === productId),
     [products, productId],
   );
+  const productPackSize = product?.packSize ?? 1;
+  const selectedLocation = useMemo(
+    () => (locations ?? []).find((l) => l.id === locationId),
+    [locations, locationId],
+  );
+  // Movement entry follows the source shelf (for transfers, the first select);
+  // the destination has no effect on the fields.
+  const place: OpeningPlace = selectedLocation ? openingPlaceOf(selectedLocation) : 'other';
+  const cartonsActive = entryUsesCartons(place, shopHasCartons);
+  const piecesActive = place !== 'warehouse';
+  const cartonsEntered = parseIntegerInput(cartonsText) ?? 0;
+  const perCartonEntered = parseIntegerInput(perCartonText) ?? 0;
+  const piecesEntered = parseIntegerInput(piecesText) ?? 0;
+  const qty = movementEntryPieces(
+    place,
+    shopHasCartons,
+    cartonsEntered,
+    piecesEntered,
+    perCartonEntered,
+  );
+  const autoPerCarton = productPackSize > 1 ? String(productPackSize) : '';
+  // Hidden fields (shop cartons while the switch is off, warehouse pieces,
+  // the adjust target outside Adjust) never keep the form dirty on their own.
+  const qtyDirty =
+    op === 'adjust'
+      ? targetQty.trim() !== ''
+      : (cartonsActive && cartonsText.trim() !== '') ||
+        (piecesActive && piecesText.trim() !== '') ||
+        (cartonsActive && perCartonText !== autoPerCarton);
+  // همان قرارداد محافظ «تغییر ذخیره‌نشده» فرم کالا و شمارش انبار.
+  const dirty =
+    productId !== presetProductId ||
+    locationId !== baseLocationId ||
+    (op === 'transfer' && toLocationId !== baseToLocationId) ||
+    qtyDirty ||
+    note.trim() !== '' ||
+    term.trim() !== '';
 
   const index = useMemo(
     () =>
@@ -121,8 +168,11 @@ export function StockOpPage() {
     const remembered = localStorage.getItem(LAST_LOCATION_KEY);
     const initial =
       locations.find((l) => l.id === remembered)?.id ?? locations[0]?.id ?? '';
+    const initialTo = locations.find((l) => l.id !== initial)?.id || initial;
     setLocationId((current) => current || initial);
-    setToLocationId((current) => current || locations.find((l) => l.id !== initial)?.id || initial);
+    setBaseLocationId((current) => current || initial);
+    setToLocationId((current) => current || initialTo);
+    setBaseToLocationId((current) => current || initialTo);
   }, [locations]);
 
   useEffect(() => {
@@ -142,12 +192,14 @@ export function StockOpPage() {
   }, [productId, locationId, products]);
 
   // A «تعداد در کارتن» or quantity typed for one product must not survive to the
-  // next one — the scan button makes switching products a one-tap action.
+  // next one — the scan button makes switching products a one-tap action. The
+  // per-carton field starts from the new product's own pack size (blank if ۱).
   useEffect(() => {
-    setEntryPackSize(null);
-    setQty(0);
+    setCartonsText('');
+    setPerCartonText(productPackSize > 1 ? String(productPackSize) : '');
+    setPiecesText('');
     setTargetQty('');
-  }, [product?.id]);
+  }, [product?.id, productPackSize]);
 
   // همان محافظ نسخهٔ اندروید (`ScreenGuard`): هم تغییر ذخیره‌نشده و هم کارِ در
   // جریان جلوی خروج را می‌گیرد. خروجِ موفقِ خودِ فرم با allowLeaveRef رد می‌شود.
@@ -214,10 +266,28 @@ export function StockOpPage() {
       toastError(`${fa.scan.notFound} ${code}`);
       return;
     }
-    if (found.id !== productId || term !== '') setDirty(true);
     setProductId(found.id);
     setTerm('');
     toastSuccess(displayProductName(found.name));
+  };
+
+  const bumpQuantity = (delta: number) => {
+    if (busy) return;
+    const next = bumpMovementEntry(
+      place,
+      shopHasCartons,
+      cartonsEntered,
+      piecesEntered,
+      perCartonEntered,
+      delta,
+    );
+    if (place === 'warehouse') {
+      setCartonsText(next.packs === 0 ? '' : String(next.packs));
+    } else {
+      // The hidden shop cartons (switch off) stay untouched.
+      if (cartonsActive) setCartonsText(next.packs === 0 ? '' : String(next.packs));
+      setPiecesText(next.pieces === 0 ? '' : String(next.pieces));
+    }
   };
 
   const submit = async () => {
@@ -260,49 +330,58 @@ export function StockOpPage() {
         });
         toastUndo(fa.stock.adjusted, () => undoMovement(movement.id));
         if (delta > 0) offerRemainderUndo();
-      } else if (op === 'transfer') {
-        if (qty <= 0) {
-          toastError(fa.stock.enterQty);
-          return;
-        }
-        if (locationId === toLocationId) {
-          toastError(fa.stock.sameLocation);
-          return;
-        }
-        const transfer = await applyTransfer(product.id, locationId, toLocationId, qty, {
-          note: note || undefined,
-        });
-        toastUndo(fa.stock.transferred, () => undoMovement(transfer.out.id));
-        // The destination shelf gained pieces, and a block is judged per shelf.
-        offerRemainderUndo();
       } else {
+        // Cartons entered without a valid per-carton size must not be silently
+        // dropped (the shop would only count shelf pieces, the warehouse zero).
+        if (cartonsActive && cartonsEntered > 0 && perCartonEntered < 2) {
+          toastError(fa.stock.perCartonNeeded);
+          return;
+        }
         if (qty <= 0) {
           toastError(fa.stock.enterQty);
           return;
         }
-        const signed = op === 'receive' ? qty : -qty;
-        const movement = await applyMovement({
-          productId: product.id,
-          locationId,
-          type: MOVEMENT_TYPE[op],
-          qty: signed,
-          note: note || undefined,
-        });
-        toastUndo(OP_SUCCESS[op], () => undoMovement(movement.id));
-        if (signed > 0) offerRemainderUndo();
+        if (op === 'transfer') {
+          if (locationId === toLocationId) {
+            toastError(fa.stock.sameLocation);
+            return;
+          }
+          const transfer = await applyTransfer(product.id, locationId, toLocationId, qty, {
+            note: note || undefined,
+          });
+          toastUndo(fa.stock.transferred, () => undoMovement(transfer.out.id));
+          // The destination shelf gained pieces, and a block is judged per shelf.
+          offerRemainderUndo();
+        } else {
+          const signed = op === 'receive' ? qty : -qty;
+          const movement = await applyMovement({
+            productId: product.id,
+            locationId,
+            type: MOVEMENT_TYPE[op],
+            qty: signed,
+            note: note || undefined,
+          });
+          toastUndo(OP_SUCCESS[op], () => undoMovement(movement.id));
+          if (signed > 0) offerRemainderUndo();
+        }
       }
       // A «تعداد در کارتن» typed over the product's own pack size is the
       // shopkeeper teaching the shelf: save it so the next entry pre-fills it.
-      // Product-config only - never part of the movement itself.
-      if (op !== 'adjust' && entryPackSize != null && entryPackSize >= 2 && entryPackSize !== product.packSize) {
+      // Product-config only - never part of the movement itself; hidden fields
+      // (shop cartons with the switch off, other shelves) never save it.
+      if (
+        op !== 'adjust' &&
+        cartonsActive &&
+        perCartonEntered >= 2 &&
+        perCartonEntered !== product.packSize
+      ) {
         await updateProduct(product.id, {
-          packSize: entryPackSize,
+          packSize: perCartonEntered,
           packLabel: product.packLabel === 'عدد' ? fa.units.carton : product.packLabel,
         }).catch(() => undefined);
       }
       localStorage.setItem(LAST_LOCATION_KEY, locationId);
       allowLeaveRef.current = true;
-      setDirty(false);
       navigate(`/products/${product.id}`);
     } catch (error) {
       if (error instanceof InsufficientStockError) {
@@ -341,7 +420,6 @@ export function StockOpPage() {
               onClick={() => {
                 if (busy) return;
                 setProductId('');
-                setDirty(true);
               }}
             >
               {fa.actions.clear}
@@ -360,7 +438,6 @@ export function StockOpPage() {
                 onChange={(event) => {
                   if (busy) return;
                   setTerm(event.target.value);
-                  setDirty(true);
                 }}
                 placeholder={fa.stock.pickProduct}
                 className="ps-10"
@@ -385,7 +462,6 @@ export function StockOpPage() {
                       if (busy) return;
                       setProductId(item.id);
                       setTerm('');
-                      setDirty(true);
                     }}
                     className="flex min-h-16 w-full items-center gap-3 border-b border-line px-3 text-start last:border-b-0"
                   >
@@ -415,7 +491,6 @@ export function StockOpPage() {
           onValueChange={(value) => {
             if (busy) return;
             setLocationId(value);
-            setDirty(true);
           }}
           options={locations.map((l) => ({ value: l.id, label: l.name }))}
         />
@@ -436,7 +511,6 @@ export function StockOpPage() {
             onValueChange={(value) => {
               if (busy) return;
               setToLocationId(value);
-              setDirty(true);
             }}
             options={locations.map((l) => ({ value: l.id, label: l.name }))}
           />
@@ -454,7 +528,6 @@ export function StockOpPage() {
             onChange={(event) => {
               if (busy) return;
               setTargetQty(event.target.value);
-              setDirty(true);
             }}
             placeholder="۰"
           />
@@ -463,18 +536,30 @@ export function StockOpPage() {
       ) : (
         <div className="mb-4 rounded-card border border-line bg-paper p-4">
           <CartonInput
-            key={product?.id ?? 'none'}
-            value={qty}
+            place={place}
+            locationName={selectedLocation?.name ?? ''}
+            shopHasCartons={shopHasCartons}
+            onShopHasCartonsChange={(value) => {
+              if (busy) return;
+              setShopHasCartons(value);
+            }}
+            cartons={cartonsText}
+            perCarton={perCartonText}
+            pieces={piecesText}
+            onCartonsChange={(value) => {
+              if (busy) return;
+              setCartonsText(value);
+            }}
+            onPerCartonChange={(value) => {
+              if (busy) return;
+              setPerCartonText(value);
+            }}
+            onPiecesChange={(value) => {
+              if (busy) return;
+              setPiecesText(value);
+            }}
+            onBump={bumpQuantity}
             disabled={busy}
-            onChange={(value) => {
-              setQty(value);
-              setDirty(true);
-            }}
-            packSize={product?.packSize ?? 1}
-            onPerCartonChange={(size) => {
-              setEntryPackSize(size);
-              setDirty(true);
-            }}
           />
         </div>
       )}
@@ -488,7 +573,6 @@ export function StockOpPage() {
           onChange={(event) => {
             if (busy) return;
             setNote(event.target.value);
-            setDirty(true);
           }}
           className="min-h-16"
         />

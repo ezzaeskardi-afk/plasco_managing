@@ -3,6 +3,16 @@
 
     <!-- فقط برای خواندن بارکد با دوربین؛ هر جای دیگری برنامه دوربین نمی‌خواهد. -->
     <uses-permission android:name="android.permission.CAMERA" />
+
+    <!--
+        به‌روزرسانی داخل برنامه (به درخواست صریح کاربر، AGENTS.md بخش ۵۲):
+        INTERNET فقط برای خواندن فایل ثابت android-update.json از سایت خود برنامه
+        و دانلود فایل APK نسخهٔ تازه است؛ هیچ داده‌ای به بیرون فرستاده نمی‌شود و
+        تلمتری وجود ندارد. REQUEST_INSTALL_PACKAGES هم فقط برای باز کردن صفحهٔ
+        نصب اندروید لازم است تا خود کاربر نصب را تأیید کند.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />

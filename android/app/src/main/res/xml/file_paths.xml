@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- تنها پوشه‌ای که برنامه به دوربین گوشی می‌دهد: عکس موقت در حافظهٔ پنهان. -->
+<!--
+    تنها دو پوشه‌ای که برنامه به بیرون می‌دهد: عکس موقت دوربین و فایل APK
+    دانلودشدهٔ به‌روزرسانی، هر دو در حافظهٔ پنهان (cache).
+-->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path
         name="camera"
         path="camera/" />
+    <cache-path
+        name="updates"
+        path="updates/" />
 </paths>

@@ -124,6 +124,12 @@ fun AppRoot(container: AppContainer) {
         if (!settings.costLockEnabled) container.costLock.lock()
     }
 
+    // بررسی خودکار نسخه فقط بعد از خوانده‌شدن داده‌ها شروع می‌شود تا باز شدن
+    // سرد برنامه نه کند شود و نه وسط بارگذاری با دیالوگ قطع شود.
+    LaunchedEffect(loaded) {
+        if (loaded) container.updater.autoCheckIfNeeded()
+    }
+
     PlascoTheme(mode = settings.theme, textScale = settings.textScale) {
         // Save the chosen night mode in the OS too, so the *next* cold start's
         // launch window and Android 12+ splash use values-night (or values)
@@ -319,6 +325,9 @@ fun AppRoot(container: AppContainer) {
                         )
                     }
                 }
+                // دیالوگ به‌روزرسانی سراسری است: روی هر صفحه‌ای که باشد باز
+                // می‌شود و حالتش در `UpdateManager` بیرون از ترکیب می‌ماند.
+                UpdateDialog(container.updater)
             }
         }
     }

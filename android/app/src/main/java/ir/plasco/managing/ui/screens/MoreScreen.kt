@@ -13,6 +13,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.plasco.managing.APP_VERSION
+import ir.plasco.managing.data.CheckOutcome
+import ir.plasco.managing.data.DownloadState
 import ir.plasco.managing.domain.formatJalali
 import ir.plasco.managing.model.ID
 import ir.plasco.managing.model.StockState
@@ -38,6 +41,7 @@ import ir.plasco.managing.ui.components.ChipRow
 import ir.plasco.managing.ui.components.Panel
 import ir.plasco.managing.ui.components.ScreenHeader
 import ir.plasco.managing.ui.components.SectionTitle
+import ir.plasco.managing.ui.checkFailureMessage
 import ir.plasco.managing.ui.components.TextField
 import ir.plasco.managing.ui.theme.toneColor
 import kotlinx.coroutines.launch
@@ -57,6 +61,7 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
     val brands by container.hub.brands.collectAsStateWithLifecycle()
     val categories by container.hub.categories.collectAsStateWithLifecycle()
     val locations by container.hub.locations.collectAsStateWithLifecycle()
+    val updateState by container.updater.state.collectAsStateWithLifecycle()
 
     // اسم فروشگاه و واحد پول مثل نسخهٔ وب با هر تغییر خودکار ذخیره می‌شوند؛
     // دکمهٔ «ذخیره»ی جدا فقط همین دو فیلد داشت و حالا لازم نیست. ترتیب
@@ -268,6 +273,57 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(Fa.update.autoCheck, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            Fa.update.autoCheckHint,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = updateState.autoCheck,
+                        onCheckedChange = { container.updater.setAutoCheck(it) },
+                    )
+                }
+                val offered = updateState.manifest
+                if (offered != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        Fa.update.foundShort.replace("{version}", offered.versionName),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(onClick = { container.updater.reopenDialog() }) {
+                        Text(
+                            if (updateState.download is DownloadState.Ready) {
+                                Fa.update.installVersion.replace("{version}", offered.versionName)
+                            } else {
+                                Fa.update.downloadVersion.replace("{version}", offered.versionName)
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    enabled = !updateState.checking,
+                    onClick = {
+                        container.appScope.launch {
+                            when (val outcome = container.updater.checkNow()) {
+                                CheckOutcome.UpdateFound, CheckOutcome.Busy -> Unit
+                                CheckOutcome.UpToDate ->
+                                    showMessage(Fa.update.upToDate.replace("{version}", APP_VERSION))
+                                is CheckOutcome.Failed -> showMessage(checkFailureMessage(outcome.failure))
+                            }
+                        }
+                    },
+                ) { Text(if (updateState.checking) Fa.update.checking else Fa.update.checkNow) }
             }
         }
     }

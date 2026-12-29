@@ -38,6 +38,9 @@ class AppContainer(context: Context) {
      */
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** بررسی نسخهٔ تازه از فایل ثابت سایت و دانلود/نصب APK (گزینهٔ یک). */
+    val updater: UpdateManager = UpdateManager(appContext, appScope)
+
     /** یک بار در شروع برنامه؛ جدول‌ها ساخته و همه‌چیز خوانده می‌شود. */
     suspend fun boot() {
         // Old installs may carry an unbounded history written before the cap;

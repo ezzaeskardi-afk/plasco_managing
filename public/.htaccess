@@ -10,9 +10,13 @@
 
 <IfModule mod_headers.c>
   # پوسته‌ی اپ، سرویس‌ورکر و مانیفست نباید کش شوند، وگرنه کاربر نسخه‌ی قدیمی می‌ماند.
-  <FilesMatch "^(index\.html|sw\.js|manifest\.webmanifest)$">
+  <FilesMatch "^(index\.html|sw\.js|manifest\.webmanifest|android-update\.json)$">
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>
+  # مانیفست به‌روزرسانی اندروید برای بعضی سرورها نوع درست نمی‌گیرد.
+  <Files "android-update.json">
+    ForceType application/json
+  </Files>
   <FilesMatch "^workbox-.*\.js$">
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>

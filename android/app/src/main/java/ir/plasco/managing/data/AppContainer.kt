@@ -24,6 +24,9 @@ class AppContainer(context: Context) {
     val labels: LabelRepo = LabelRepo(db, hub) { id -> drafts.read()?.locationId == id }
     val settings: SettingsRepo = SettingsRepo(db, hub)
     val backup: BackupRepo = BackupRepo(db, hub, stock)
+    val importRepo: ImportRepo = ImportRepo(db, hub, stock)
+    val exportRepo: ExportRepo = ExportRepo(db)
+    val importMappings: ImportMappingStore = ImportMappingStore(appContext)
     val dataOps: DataOps = DataOps()
     val costLock: CostLock = CostLock()
 

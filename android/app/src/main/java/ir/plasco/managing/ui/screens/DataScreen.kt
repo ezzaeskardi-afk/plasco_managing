@@ -10,8 +10,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +74,8 @@ fun DataScreen(onBack: () -> Unit) {
     val photoStamps by container.hub.photoStamps.collectAsStateWithLifecycle()
     val ops by container.dataOps.state.collectAsStateWithLifecycle()
     val busy = ops.busy
+    val costUnlocked by container.costLock.unlocked.collectAsStateWithLifecycle()
+    val costVisible = !settings.costLockEnabled || costUnlocked
 
     // ورودی‌های متنیِ دیالوگ‌ها مال همین ترکیب‌اند؛ وضعیت کارها و دیالوگ‌های
     // بازیابی در `DataOps` بیرون از ترکیب است تا چرخش/بازسازی صفحه وسط عملیات
@@ -112,7 +115,10 @@ fun DataScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) {
         val candidates = withContext(Dispatchers.IO) {
             context.cacheDir.listFiles { file ->
-                file.isFile && file.name.startsWith("plasco-restore-") && file.name.endsWith(".zip")
+                file.isFile && (
+                    (file.name.startsWith("plasco-restore-") && file.name.endsWith(".zip")) ||
+                        (file.name.startsWith("plasco-import-") && file.name.endsWith(".tmp"))
+                    )
             }?.toList().orEmpty()
         }
         val stateNow = container.dataOps.state.value
@@ -323,7 +329,17 @@ fun DataScreen(onBack: () -> Unit) {
                         } else {
                             ""
                         }
-                    container.dataOps.update { it.copy(lastResult = resultText) }
+                    // وضعیت جادوگر واردکردن و دیالوگ واگرد به داده‌های قبل از
+                    // بازیابی تعلق داشتند؛ همان‌جا بسته می‌شوند تا واکشی تازهٔ
+                    // تاریخچه هم دوباره انجام شود.
+                    container.dataOps.update {
+                        it.copy(
+                            lastResult = resultText,
+                            importSession = null,
+                            undoDialog = null,
+                            historyVersion = it.historyVersion + 1,
+                        )
+                    }
                     showMessage(base)
                 } catch (error: Throwable) {
                     showMessage(restoreErrorText(error))
@@ -336,16 +352,22 @@ fun DataScreen(onBack: () -> Unit) {
         }
     }
 
+    val requestUndo: (String) -> Unit = { batchId ->
+        requestImportUndo(container, batchId, setBusy, showMessage)
+    }
+
     // A backup/restore/import must not be cancelled by leaving the screen or by
     // system back; the buttons are disabled and the shell guard blocks tabs.
     BackHandler(enabled = busy) { }
     BindScreenGuard(guard = leaveGuard, busy = busy)
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item { ScreenHeader(title = Fa.backup.title, onBack = { if (!busy) onBack() }) }
+    // ستون معمولی (نه LazyColumn): پنل‌های خروجی/واردکردن انتخابگر فایل SAF دارند و
+    // اگر آیتم از دید خارج شود و از ترکیب بیرون برود، نتیجهٔ انتخابگر (مثلاً بعد از
+    // چرخش گوشی روی صفحهٔ انتخاب فایل) گم می‌شود. محتوای این صفحه کوچک است.
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        ScreenHeader(title = Fa.backup.title, onBack = { if (!busy) onBack() })
 
-        item {
-            Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
+        Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
                 Text(Fa.backup.hint, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -390,17 +412,26 @@ fun DataScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text(text, style = MaterialTheme.typography.labelMedium)
                 }
-            }
         }
 
-        item {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    Fa.backup.storageNote,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        Spacer(Modifier.height(12.dp))
+
+        ExportPanel(container = container, busy = busy, setBusy = setBusy, costVisible = costVisible)
+
+        Spacer(Modifier.height(12.dp))
+
+        ImportPanel(container = container, busy = busy, setBusy = setBusy)
+
+        Spacer(Modifier.height(12.dp))
+
+        ImportHistoryPanel(container = container, busy = busy, requestUndo = requestUndo)
+
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                Fa.backup.storageNote,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 
@@ -477,6 +508,40 @@ fun DataScreen(onBack: () -> Unit) {
                 TextButton(
                     enabled = !busy,
                     onClick = { clearLocked() },
+                ) { Text(Fa.common.cancel) }
+            },
+        )
+    }
+
+    val undoPreview = ops.undoDialog
+    if (undoPreview != null) {
+        fun dismissUndo() {
+            if (!busy) container.dataOps.update { it.copy(undoDialog = null) }
+        }
+        AlertDialog(
+            onDismissRequest = { dismissUndo() },
+            title = { Text(Fa.importexport.undoConfirmTitle) },
+            text = { Text(importUndoDialogBody(undoPreview)) },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && undoPreview.undoableRows > 0,
+                    onClick = {
+                        if (container.dataOps.state.value.busy) return@TextButton
+                        setBusy(true)
+                        container.appScope.launch {
+                            try {
+                                performImportUndo(container, undoPreview.batch.id, showMessage)
+                            } finally {
+                                setBusy(false)
+                            }
+                        }
+                    },
+                ) { Text(Fa.importexport.undoImport) }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { dismissUndo() },
                 ) { Text(Fa.common.cancel) }
             },
         )

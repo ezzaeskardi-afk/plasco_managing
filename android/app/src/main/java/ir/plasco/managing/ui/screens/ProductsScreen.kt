@@ -1,8 +1,11 @@
 package ir.plasco.managing.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -12,8 +15,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,6 +31,7 @@ import ir.plasco.managing.domain.formatNumber
 import ir.plasco.managing.model.ID
 import ir.plasco.managing.ui.Fa
 import ir.plasco.managing.ui.LocalAppContainer
+import ir.plasco.managing.ui.components.CompactSearchField
 import ir.plasco.managing.ui.components.EmptyState
 import ir.plasco.managing.ui.components.ProductRow
 import ir.plasco.managing.ui.components.ScreenHeader
@@ -105,16 +108,23 @@ fun ProductsScreen(
             subtitle = "${formatNumber(filtered.size)} ${Fa.products.countLabel}",
             action = { Button(onClick = onNewProduct) { Text(Fa.products.newProduct) } },
         )
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text(Fa.common.search) },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CompactSearchField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = Fa.products.searchPlaceholder,
+                // دکمهٔ «جست‌وجو»ی کیبورد همان لحظه اعمال می‌کند، نه بعد از مکث.
+                onSearch = { settledQuery = query },
+            )
+        }
         if (locationFilter.isNotEmpty() || brandFilter.isNotEmpty() || categoryFilter.isNotEmpty()) {
-            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 if (locationFilter.isNotEmpty()) {
                     ActiveFilterChip(
                         label = locations.firstOrNull { it.id == locationFilter }?.name ?: Fa.common.unknown,
@@ -165,7 +175,6 @@ private fun ActiveFilterChip(label: String, onClear: () -> Unit) {
         trailingIcon = {
             Icon(Icons.Filled.Close, contentDescription = Fa.common.delete, modifier = Modifier.padding(0.dp))
         },
-        modifier = Modifier.padding(end = 8.dp),
     )
 }
 

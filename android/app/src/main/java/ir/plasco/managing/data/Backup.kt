@@ -266,6 +266,10 @@ class BackupRepo(
             db.beginTransaction()
             try {
                 if (mode == RestoreMode.Replace) clearAll(db)
+                // دفترچهٔ واگردِ واردکردن مالِ دادهٔ قبلی بود؛ ردیف‌هایش به کالاها و
+                // حرکت‌هایی اشاره می‌کنند که بازیابی (جایگزینی یا ادغام) عوضشان
+                // می‌کند. بعد از بازیابی دیگر نباید فایل قدیمی را واگرد کرد.
+                clearImportJournal(db)
                 var nextCode = nextProductNo(db)
 
                 for (spec in TABLES) {

@@ -33,10 +33,18 @@ class PlascoDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // نسخهٔ ۲ جدول عکس‌ها و نسخهٔ ۳ هش رمز قفل قیمت را اضافه می‌کند؛ بقیهٔ
-        // جدول‌ها دست‌نخورده می‌مانند تا بکاپ دو نسخه سازگار بماند.
+        // نسخهٔ ۲ جدول عکس‌ها، نسخهٔ ۳ هش رمز قفل قیمت و نسخهٔ ۴ دفترچهٔ
+        // واردکردن اکسل (برای واگرد کل فایل) را اضافه می‌کند؛ بقیهٔ جدول‌ها
+        // دست‌نخورده می‌مانند و بکاپ دو نسخه سازگار می‌ماند (این دو جدول در
+        // بکاپ نمی‌آیند، مثل نسخهٔ وب).
         if (oldVersion < 2) db.execSQL(PHOTOS_TABLE)
         if (oldVersion < 3) db.execSQL("ALTER TABLE settings ADD COLUMN costLockPinHash TEXT")
+        if (oldVersion < 4) {
+            db.execSQL(IMPORTS_TABLE)
+            db.execSQL(IMPORT_INDEX)
+            db.execSQL(IMPORT_ENTRIES_TABLE)
+            db.execSQL(IMPORT_ENTRIES_INDEX)
+        }
     }
 
     /**
@@ -106,7 +114,7 @@ class PlascoDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
 
     companion object {
         const val NAME = "plasco-managing.db"
-        const val VERSION = 3
+        const val VERSION = 4
 
         /** همان شناسه‌های نسخهٔ وب — وگرنه بازیابی بکاپ، مکان‌ها را دوباره می‌سازد. */
         val DEFAULT_LOCATIONS: List<Pair<String, String>> = listOf(
@@ -132,8 +140,33 @@ class PlascoDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
             )
         """.trimIndent()
 
+        /** فهرست فایل‌های واردشده (آخری اول) برای نمایش تاریخچه و واگرد. */
+        private val IMPORTS_TABLE = """
+            CREATE TABLE imports (
+              id TEXT PRIMARY KEY, fileName TEXT, created INTEGER NOT NULL,
+              updated INTEGER NOT NULL, movements INTEGER NOT NULL,
+              createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+              undoneAt INTEGER, partialUndoAt INTEGER, partialRows INTEGER
+            )
+        """.trimIndent()
+        private val IMPORT_INDEX = "CREATE INDEX idx_imports_createdAt ON imports(createdAt)"
+
+        /** دفترچهٔ ردیف‌به‌ردیف هر فایل واردشده؛ همراه خود داده‌ها در یک تراکنش نوشته می‌شود. */
+        private val IMPORT_ENTRIES_TABLE = """
+            CREATE TABLE importEntries (
+              id TEXT PRIMARY KEY, batchId TEXT NOT NULL, kind TEXT NOT NULL,
+              productId TEXT, movementId TEXT, brandId TEXT, beforeJson TEXT
+            )
+        """.trimIndent()
+        private val IMPORT_ENTRIES_INDEX =
+            "CREATE INDEX idx_importEntries_batch ON importEntries(batchId)"
+
         private val SCHEMA = listOf(
             PHOTOS_TABLE,
+            IMPORTS_TABLE,
+            IMPORT_INDEX,
+            IMPORT_ENTRIES_TABLE,
+            IMPORT_ENTRIES_INDEX,
             """
             CREATE TABLE brands (
               id TEXT PRIMARY KEY, name TEXT NOT NULL, nameN TEXT NOT NULL,

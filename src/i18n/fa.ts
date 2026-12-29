@@ -115,7 +115,7 @@ export const fa = {
     title: 'کالاها',
     new: 'کالای تازه',
     edit: 'ویرایش کالا',
-    searchPlaceholder: 'نام، کد یا بارکد…',
+    searchPlaceholder: 'نام، کد، بارکد…',
     name: 'نام کالا',
     namePlaceholder: 'مثلاً ظرف غذا قرمز ۱۰ لیتری',
     nameHint: 'رنگ و سایز را در همین نام بنویس؛ خالی هم بماند، بعداً می‌شود نوشت.',

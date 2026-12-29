@@ -88,15 +88,36 @@ export function guessMap(headers: readonly string[]): ColumnMap {
   const map: ColumnMap = {};
   const claimed = new Set<string>();
   for (const field of GUESS_PRIORITY) {
-    const keys = GUESSES[field];
-    const hit = headers.find((header) => {
-      if (claimed.has(header)) return false;
+    const keys = GUESSES[field].map((key) => normalizeFa(key));
+    // The best header wins, not the first one: the app's own export has
+    // «حداقل موجودی» before «موجودی کل» (both contain «موجودی») and «ارزش خرید»
+    // also contains «خرید». More matched keywords first, then less extra text,
+    // then file order.
+    let best: string | null = null;
+    let bestHits = 0;
+    let bestExcess = Number.POSITIVE_INFINITY;
+    for (const header of headers) {
+      if (claimed.has(header)) continue;
       const h = normalizeFa(header);
-      return keys.some((key) => h.includes(normalizeFa(key)));
-    });
-    if (hit) {
-      map[field] = hit;
-      claimed.add(hit);
+      let hits = 0;
+      let longestKey = 0;
+      for (const key of keys) {
+        if (h.includes(key)) {
+          hits += 1;
+          if (key.length > longestKey) longestKey = key.length;
+        }
+      }
+      if (hits === 0) continue;
+      const excess = h.length - longestKey;
+      if (hits > bestHits || (hits === bestHits && excess < bestExcess)) {
+        bestHits = hits;
+        bestExcess = excess;
+        best = header;
+      }
+    }
+    if (best !== null) {
+      map[field] = best;
+      claimed.add(best);
     }
   }
   return map;
@@ -175,34 +196,67 @@ export async function buildContext(target: PlascoDb = db): Promise<ImportContext
   return { products, brands, locations };
 }
 
+function nameBrandKey(nameN: string, brandId: ID | undefined): string {
+  return `${nameN}\u0000${brandId ?? ''}`;
+}
+
+/**
+ * Indexed product lookup for matching rows. A linear scan per row over a
+ * 5,000-product shop (the shop's own export has 5,000 rows) is 25 million
+ * comparisons and makes the dry run crawl; this keeps the same rule —
+ * barcode > code > normalized name + brand, first product in list order wins —
+ * in constant time per row.
+ */
+class ProductMatcher {
+  private readonly products: readonly Product[];
+  private readonly barcodePositions = new Map<string, number>();
+  private readonly codePositions = new Map<string, number>();
+  private readonly nameBrandPositions = new Map<string, number>();
+
+  constructor(products: readonly Product[]) {
+    this.products = products;
+    products.forEach((product, index) => {
+      for (const value of product.barcodes) {
+        for (const key of barcodeKeys(value)) {
+          if (!this.barcodePositions.has(key)) this.barcodePositions.set(key, index);
+        }
+      }
+      if (product.code && !this.codePositions.has(product.code)) {
+        this.codePositions.set(product.code, index);
+      }
+      const key = nameBrandKey(product.nameN, product.brandId);
+      if (!this.nameBrandPositions.has(key)) this.nameBrandPositions.set(key, index);
+    });
+  }
+
+  match(input: { barcode?: string; code?: string; nameN?: string; brandId?: ID }): Product | undefined {
+    if (input.barcode) {
+      // The shop rule everywhere else: a UPC-A and its EAN-13 form are one barcode.
+      let best = -1;
+      for (const key of barcodeKeys(input.barcode)) {
+        const index = this.barcodePositions.get(key);
+        if (index != null && (best < 0 || index < best)) best = index;
+      }
+      if (best >= 0) return this.products[best];
+    }
+    if (input.code) {
+      const index = this.codePositions.get(input.code.trim());
+      if (index != null) return this.products[index];
+    }
+    if (input.nameN) {
+      const index = this.nameBrandPositions.get(nameBrandKey(input.nameN, input.brandId));
+      if (index != null) return this.products[index];
+    }
+    return undefined;
+  }
+}
+
 /** Matching order: barcode > code > normalized name + brand. */
 export function matchProduct(
   context: ImportContext,
   input: { barcode?: string; code?: string; nameN?: string; brandId?: ID },
 ): Product | undefined {
-  if (input.barcode) {
-    // The shop rule everywhere else: a UPC-A and its EAN-13 form are one barcode.
-    const keys = barcodeKeys(input.barcode);
-    if (keys.length > 0) {
-      const hit = context.products.find((product) =>
-        product.barcodes.some((value) => barcodeKeys(value).some((key) => keys.includes(key))),
-      );
-      if (hit) return hit;
-    }
-  }
-  if (input.code) {
-    const code = input.code.trim();
-    const hit = context.products.find((product) => product.code === code);
-    if (hit) return hit;
-  }
-  if (input.nameN) {
-    const hit = context.products.find(
-      (product) =>
-        product.nameN === input.nameN && (product.brandId ?? undefined) === input.brandId,
-    );
-    if (hit) return hit;
-  }
-  return undefined;
+  return new ProductMatcher(context.products).match(input);
 }
 
 /** Canonical dedupe key for a barcode cell: one barcode in any shape is one row. */
@@ -227,6 +281,7 @@ export function prepareRows(
     context.locations.map((location) => [normalizeFa(location.name), location.id]),
   );
   const seen = new Set<string>();
+  const matcher = new ProductMatcher(context.products);
 
   return rows.map((row, index) => {
     const rowNumber = index + 2; // the header occupies row 1
@@ -255,7 +310,7 @@ export function prepareRows(
     const brandId = brandN ? brandByName.get(brandN) : undefined;
     const nameN = name ? buildNameN({ name }) : '';
 
-    const existing = matchProduct(context, { barcode, code, nameN, brandId });
+    const existing = matcher.match({ barcode, code, nameN, brandId });
 
     let quantity: number | undefined;
     if (mode === 'full') {

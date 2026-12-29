@@ -67,6 +67,26 @@ describe('column guessing', () => {
     expect(map.buy).toBe('فی خرید');
     expect(map.retail).toBe('فی خرده');
   });
+
+  it('maps the app’s own exported sheet headers', () => {
+    // «حداقل موجودی» comes before «موجودی کل» and also contains «موجودی»; quantity must be the total.
+    const map = guessMap([
+      'کد', 'نام', 'نسخه', 'برند', 'دسته', 'بارکد', 'تعداد در کارتن',
+      'قیمت خرید از کارخانه', 'قیمت فروش به مشتری', 'قیمت فروش عمده',
+      'حداقل موجودی', 'موجودی کل', 'ارزش خرید',
+    ]);
+    expect(map.code).toBe('کد');
+    expect(map.name).toBe('نام');
+    expect(map.brand).toBe('برند');
+    expect(map.barcode).toBe('بارکد');
+    expect(map.packSize).toBe('تعداد در کارتن');
+    expect(map.buy).toBe('قیمت خرید از کارخانه');
+    expect(map.retail).toBe('قیمت فروش به مشتری');
+    expect(map.wholesale).toBe('قیمت فروش عمده');
+    expect(map.quantity).toBe('موجودی کل');
+    expect(map.packLabel).toBeUndefined();
+    expect(map.location).toBeUndefined();
+  });
 });
 
 describe('prepareRows', () => {
@@ -107,6 +127,38 @@ describe('prepareRows', () => {
     );
     expect(prepared[0]?.action).toBe('update');
     expect(prepared[0]?.productId).toBe(product.id);
+  });
+
+  it('keeps barcode > code > name+brand and gives a shared barcode to the first product', async () => {
+    const first = await createProduct(
+      { name: 'اول', buyPrice: 1, retailPrice: 2, packSize: 1, barcodes: ['999000000001'] },
+      db,
+    );
+    const second = await createProduct(
+      { name: 'دوم', buyPrice: 1, retailPrice: 2, packSize: 1, barcodes: ['999000000001'] },
+      db,
+    );
+    const other = await createProduct(
+      { name: 'سوم', buyPrice: 1, retailPrice: 2, packSize: 1, barcodes: ['111000000001'] },
+      db,
+    );
+    const context = await buildContext(db);
+    const prepared = prepareRows(
+      [
+        // Barcode beats code and name; a barcode stored on two products belongs to the first.
+        { نام: 'دوم', کد: second.code, بارکد: '999000000001' },
+        // Code beats the name.
+        { نام: 'اول', کد: other.code, بارکد: '' },
+        // Name is the last resort.
+        { نام: 'سوم', کد: '', بارکد: '' },
+        // Unknown barcode falls through to code, then to the normalized name.
+        { نام: 'سوم', کد: 'NO-SUCH', بارکد: '222000000001' },
+      ],
+      { name: 'نام', code: 'کد', barcode: 'بارکد' },
+      context,
+    );
+    expect(prepared.map((row) => row.action)).toEqual(['update', 'update', 'update', 'update']);
+    expect(prepared.map((row) => row.productId)).toEqual([first.id, other.id, other.id, other.id]);
   });
 
   it('flags rows without a name and duplicate rows', async () => {

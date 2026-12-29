@@ -1,10 +1,9 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Banknote, Filter, PackageOpen, Pencil, Plus, Search, SearchX, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { StockStack } from '@/components/common/StockStack';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { EmptyState, Select } from '@/components/ui/misc';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { listBrands, listCategories, listLocations, listProducts, listStockLevels } from '@/db/repos';
@@ -25,15 +24,63 @@ export function ProductsPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { costVisible } = useSettings();
-  const [term, setTerm] = useState(params.get('q') ?? '');
-  const [debounced, setDebounced] = useState(term);
+  const urlQuery = params.get('q') ?? '';
+  const [term, setTerm] = useState(urlQuery);
+  const [debounced, setDebounced] = useState(urlQuery);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [priceFor, setPriceFor] = useState<Product | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const lastWrittenQuery = useRef(urlQuery);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(term), 100);
     return () => clearTimeout(timer);
   }, [term]);
+
+  // Back/forward or a link with another ?q= replaces the local draft; our own
+  // URL writes are ignored so typing never jumps the caret.
+  useEffect(() => {
+    if (urlQuery === lastWrittenQuery.current) return;
+    lastWrittenQuery.current = urlQuery;
+    setTerm(urlQuery);
+    setDebounced(urlQuery);
+  }, [urlQuery]);
+
+  // The settled query goes into the URL once, not on every keystroke: a
+  // navigation per letter re-rendered the page and fought the caret.
+  useEffect(() => {
+    if (debounced === lastWrittenQuery.current) return;
+    lastWrittenQuery.current = debounced;
+    const next = new URLSearchParams(params);
+    if (debounced) next.set('q', debounced);
+    else next.delete('q');
+    setParams(next, { replace: true });
+  }, [debounced, params, setParams]);
+
+  // «/» from anywhere on the page (not while typing elsewhere or inside a sheet) jumps to search.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (target instanceof Element && target.closest('[role="dialog"]')) return;
+      event.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const clearSearch = () => {
+    setTerm('');
+    setDebounced('');
+    lastWrittenQuery.current = '';
+    const next = new URLSearchParams(params);
+    next.delete('q');
+    setParams(next, { replace: true });
+    searchRef.current?.focus();
+  };
 
   const products = useLiveQuery(() => listProducts(), []);
   const levels = useLiveQuery(() => listStockLevels(), []);
@@ -111,6 +158,18 @@ export function ProductsPage() {
     overscan: 10,
   });
 
+  // A new search/filter/sort starts from the top of the list; before this the
+  // virtualizer kept the old scroll offset and showed the middle of the results.
+  const listKey = `${debounced}\u0000${brandId}\u0000${categoryId}\u0000${locationId}\u0000${state}\u0000${sort}`;
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = 0;
+    // The test double has no scrollToOffset; the real virtualizer does.
+    const virtual = virtualizer as { scrollToOffset?: (offset: number) => void };
+    virtual.scrollToOffset?.(0);
+  }, [listKey, virtualizer]);
+
   if (!products || !levels) return <p className="text-crate">{fa.common.loading}</p>;
 
   const setParam = (key: string, value: string) => {
@@ -130,45 +189,76 @@ export function ProductsPage() {
   return (
     <div className="flex h-[calc(100dvh-12.5rem)] flex-col gap-3 lg:h-[calc(100dvh-9rem)]">
       <div className="flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto size-5 text-crate" />
-          <Input
+        <div
+          className={cn(
+            'group relative flex h-11 shrink items-center rounded-full border border-line bg-paper text-ink',
+            'transition-[width,border-color,box-shadow] duration-200 ease-out motion-reduce:transition-none',
+            'hover:border-crate/40 focus-within:border-basin focus-within:ring-2 focus-within:ring-basin/15',
+            'w-40 focus-within:w-44 sm:w-52 sm:focus-within:w-64',
+          )}
+        >
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute start-3 size-[1.05rem] text-crate transition-colors group-focus-within:text-basin"
+          />
+          <input
+            ref={searchRef}
+            type="search"
             value={term}
-            onChange={(e) => {
-              setTerm(e.target.value);
-              setParam('q', e.target.value);
+            onChange={(event) => setTerm(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                setDebounced(term);
+                event.currentTarget.blur();
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                if (term) clearSearch();
+                else event.currentTarget.blur();
+              }
             }}
             placeholder={fa.products.searchPlaceholder}
             inputMode="search"
-            className="ps-10"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             aria-label={fa.actions.search}
+            className="h-full w-full appearance-none rounded-full bg-transparent ps-9 pe-9 text-[0.9rem] font-medium text-ink outline-none placeholder:text-crate/80 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
           />
           {term ? (
             <button
               type="button"
               aria-label={fa.actions.clear}
-              onClick={() => {
-                setTerm('');
-                setParam('q', '');
-              }}
-              className="absolute inset-y-0 end-1 my-auto flex size-10 items-center justify-center text-crate"
+              onClick={clearSearch}
+              className="absolute end-1.5 flex size-8 items-center justify-center rounded-full text-crate transition-colors hover:bg-frost hover:text-ink active:bg-line/50"
             >
-              <X className="size-5" />
+              <X className="size-4" />
             </button>
-          ) : null}
+          ) : (
+            <kbd
+              aria-hidden="true"
+              className="pointer-events-none absolute end-3 hidden h-5 min-w-5 items-center justify-center rounded-md border border-line bg-frost px-1 text-[0.7rem] font-semibold leading-none text-crate transition-opacity group-focus-within:opacity-0 sm:flex"
+            >
+              /
+            </kbd>
+          )}
         </div>
-        <Button
-          variant="secondary"
-          onClick={() => setFiltersOpen(true)}
-          aria-label={fa.products.filterState}
-          className={cn('px-3', activeFilters > 0 && 'border-basin text-basin')}
-        >
-          <Filter className="size-5" />
-          {activeFilters > 0 ? <span className="tnum">{formatQty(activeFilters)}</span> : null}
-        </Button>
-        <Button size="icon" onClick={() => navigate('/products/new')} aria-label={fa.products.new}>
-          <Plus className="size-5" />
-        </Button>
+        <div className="ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <Button
+            variant="secondary"
+            onClick={() => setFiltersOpen(true)}
+            aria-label={fa.products.filterState}
+            className={cn('h-11 px-3', activeFilters > 0 && 'border-basin text-basin')}
+          >
+            <Filter className="size-5" />
+            {activeFilters > 0 ? <span className="tnum">{formatQty(activeFilters)}</span> : null}
+          </Button>
+          <Button size="icon" className="size-11" onClick={() => navigate('/products/new')} aria-label={fa.products.new}>
+            <Plus className="size-5" />
+          </Button>
+        </div>
       </div>
 
       {activeFilters > 0 ? (

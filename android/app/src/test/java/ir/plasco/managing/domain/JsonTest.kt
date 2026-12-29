@@ -33,6 +33,19 @@ class JsonTest {
     }
 
     @Test
+    fun `tolerates a leading byte order mark but not stray ones`() {
+        val value = Json.parse("\uFEFF{\"a\":1}") as Map<*, *>
+        assertEquals(1L, value["a"])
+        val stray = try {
+            Json.parse("{\uFEFF\"a\":1}")
+            false
+        } catch (error: Json.ParseException) {
+            true
+        }
+        assertTrue(stray)
+    }
+
+    @Test
     fun `rejects malformed json`() {
         listOf(
             "",

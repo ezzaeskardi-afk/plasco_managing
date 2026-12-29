@@ -1018,14 +1018,22 @@ adb install -r app/build/outputs/apk/release/app-release.apk
   «بیشتر» «پلاسکو منیجینگ 2.1.13» را نشان داد؛ `logcat` صفر `FATAL EXCEPTION`/`ANR`.
 - **بیلد نهایی و بررسی:** وب `npm run verify` سبز با **۲۶۳ تست / ۲۵ فایل** و `npm run dist:check` سبز
   (۳٫۱ مگابایت، `dist/android-update.json` کپی شده و در `sw.js` پیش‌کش نشده)؛ اندروید
-  `testDebugUnitTest lintDebug assembleRelease bundleRelease` سبز با **۱۲۲ تست / ۱۹ فایل**، ۰ خطا و
+  `testDebugUnitTest lintDebug assembleRelease bundleRelease` سبز با **۱۲۴ تست / ۱۹ فایل**، ۰ خطا و
   ۷ هشدار lint (همان `ChromeOsAbiSupport` و شش `UseKtx` سبک‌محور؛ `Uri.parse` در
   `UpdateManager.openInstallSettings()` با `@SuppressLint("UseKtx")` محدود). APK امضاشدهٔ نهایی
-  **۱۲٬۱۶۲٬۵۱۶** بایتی (SHA-256 `DAB20F8065DC3D8B9CF14647BB40E5BB3D6E7A138955428920EA2A55E035F23E`)
-  و AAB **۱۱٬۵۰۳٬۳۶۲** بایتی (SHA-256 `C33C02BEDD9218B08DA974CB2A8B8D002802D4773F2E2D86B222795FE64E7F30`)
+  **۱۲٬۱۶۲٬۵۱۶** بایتی (SHA-256 `E38F4D6BFDC4A229205E088CA89C2D5737E11C91A7732CB3F37D11A455FE2448`)
+  و AAB **۱۱٬۵۰۴٬۰۳۴** بایتی (SHA-256 `3BD0D6F8417A49241E1F1AFD65E3B0979A5D9E8637DA68A2BE7BB7F1FB1CF72`)
   با همان کلید V2 (`8c4e4b0b…`)، `versionCode 34` / `versionName 2.1.12`، فقط `arm64-v8a`/`armeabi-v7a`،
   مجوزهای `CAMERA`، `INTERNET`، `REQUEST_INSTALL_PACKAGES`، `ACCESS_NETWORK_STATE` و مجوز
   dynamic-receiver، و `assets/dexopt/baseline.prof` (۹٬۸۸۳ بایت).
+- **بازبینی کد پس از انتشار (همان ۲٫۱٫۱۲ / ۳۴، جایگزینی درجای دارایی‌ها و مانیفست، برچسب دست‌نخورده):**
+  `downloadGeneration` با `@Volatile` (خوانده‌شدن از رشتهٔ IO)، گرفتن اتمی نشان «در حال بررسی» با
+  compare-and-set در `checkNow()`، نادیده‌گرفتن `Content-Length` بزرگ‌تر از سقف APK، قالب‌بندی اندازه
+  بدون ضرب در ۱۰ (بدون سرریز `Long`)، تحمل یک BOM ابتدای فایل در `Json.parse`، ثبت اتصال فعال پیش از
+  سنجش نسل، و تبدیل هر `Exception` پیش‌بینی‌نشده در `checkNow()` و coroutine دانلود به حالت خطای شبکه
+  (با دوباره‌پرتاب‌کردن `CancellationException`) تا بررسی خودکار شروع برنامه برنامه را نبندد. دو تست
+  تازه (BOM و `Long.MAX_VALUE`)؛ مجموع ۱۲۴ تست / ۱۹ فایل، ۰ خطا، همان ۷ هشدار lint. رفتاری برای
+  به‌روزرسانی‌های عادی عوض نشده و در `android-update.json` فقط `sha256` عوض شد.
 
 ## نکته‌ها
 

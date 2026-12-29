@@ -80,6 +80,10 @@ class UpdateManager(
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
     private var autoCheckStarted = false
+
+    // روی رشتهٔ اصلی بالا/پایین می‌رود ولی رشتهٔ IO هم آن را می‌خواند (پیشرفت و
+    // بررسی نسل)، پس باید volatile باشد تا لغو فوراً برای رشتهٔ IO دیده شود.
+    @Volatile
     private var downloadGeneration = 0
     private var downloadJob: Job? = null
     private val downloadMutex = Mutex()
@@ -117,13 +121,24 @@ class UpdateManager(
      * می‌شود؛ خطای بررسی خودکار بی‌صدا می‌ماند و دکمهٔ دستی پیامش را نشان می‌دهد.
      */
     suspend fun checkNow(): CheckOutcome {
-        if (_state.value.checking) return CheckOutcome.Busy
-        _state.update { it.copy(checking = true) }
+        // مقایسه و نشان‌کردن «در حال بررسی» باید یک‌تکه باشد تا دو فراخوان هم‌زمان
+        // (مثلاً بررسی خودکار و دکمهٔ دستی) هر دو شروع به گرفتن مانیفست نکنند.
+        while (true) {
+            val current = _state.value
+            if (current.checking) return CheckOutcome.Busy
+            if (_state.compareAndSet(current, current.copy(checking = true))) break
+        }
         return try {
             when (val fetched = withContext(Dispatchers.IO) { fetchManifest() }) {
                 is Fetched.Ok -> applyFetched(fetched.manifest)
                 is Fetched.Failed -> CheckOutcome.Failed(fetched.failure)
             }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // بررسی خودکار در شروع برنامه اجرا می‌شود؛ هیچ خطای پیش‌بینی‌نشده‌ای
+            // (مثلاً از disconnect یا URL) نباید برنامه را ببندد.
+            CheckOutcome.Failed(UpdateFailure.Network)
         } finally {
             _state.update { it.copy(checking = false) }
         }
@@ -168,19 +183,29 @@ class UpdateManager(
                 if (generation != downloadGeneration) state
                 else state.copy(download = DownloadState.Downloading(0, manifest.sizeBytes ?: -1L))
             }
-            cleanupJob.join()
-            val result = downloadMutex.withLock {
-                withContext(Dispatchers.IO) { downloadAndVerify(manifest, generation) }
-            }
-            if (generation != downloadGeneration) return@launch
-            when (result) {
-                is DownloadResult.Ready -> _state.update {
-                    if (generation != downloadGeneration) it
-                    else it.copy(download = DownloadState.Ready(result.file, canInstall()))
+            try {
+                cleanupJob.join()
+                val result = downloadMutex.withLock {
+                    withContext(Dispatchers.IO) { downloadAndVerify(manifest, generation) }
                 }
-                is DownloadResult.Failed -> _state.update {
-                    if (generation != downloadGeneration) it
-                    else it.copy(download = DownloadState.Failed(result.failure, result.canRetry))
+                if (generation != downloadGeneration) return@launch
+                when (result) {
+                    is DownloadResult.Ready -> _state.update {
+                        if (generation != downloadGeneration) it
+                        else it.copy(download = DownloadState.Ready(result.file, canInstall()))
+                    }
+                    is DownloadResult.Failed -> _state.update {
+                        if (generation != downloadGeneration) it
+                        else it.copy(download = DownloadState.Failed(result.failure, result.canRetry))
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // خطای پیش‌بینی‌نشده نباید دیالوگ را برای همیشه در «در حال دانلود»
+                // نگه دارد یا برنامه را ببندد؛ مثل خطای شبکه قابل تلاش دوباره است.
+                if (generation == downloadGeneration) {
+                    _state.update { it.copy(download = DownloadState.Failed(UpdateFailure.Network, canRetry = true)) }
                 }
             }
         }
@@ -373,17 +398,20 @@ class UpdateManager(
                 setRequestProperty("Accept", "$APK_MIME, application/octet-stream")
                 setRequestProperty("User-Agent", "PlascoManaging/$APP_VERSION")
             }
-            // اگر در همین فاصله لغو شده باشد، دیگر اتصالی باز نمی‌کنیم.
-            if (generation != downloadGeneration) return DownloadResult.Failed(UpdateFailure.Network, canRetry = true)
+            // اول اتصال را ثبت می‌کنیم تا اگر همین حالا «لغو» شد، disconnect آن را
+            // ببندد؛ بعد نسل را می‌سنجیم تا دانلودِ لغوشده دیگر شروع نشود.
             activeDownloadConnection = connection
+            if (generation != downloadGeneration) return DownloadResult.Failed(UpdateFailure.Network, canRetry = true)
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
                 return DownloadResult.Failed(UpdateFailure.Server, canRetry = true)
             }
             // GitHub's asset response carries Content-Length; the manifest size is
             // only a hint for the first frame (and for proxies that omit it).
+            // A Content-Length above the APK ceiling is bogus, so it is ignored
+            // instead of being shown as the total.
             val headerLength = connection.contentLengthLong
             val total = when {
-                headerLength > 0 -> headerLength
+                headerLength in 1..UpdateManifest.MAX_APK_BYTES -> headerLength
                 manifest.sizeBytes != null -> manifest.sizeBytes
                 else -> -1L
             }

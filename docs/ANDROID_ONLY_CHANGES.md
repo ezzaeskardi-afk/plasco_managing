@@ -198,6 +198,12 @@
 - تست‌های تازه: `JsonTest.kt`، `UpdateManifestTest.kt`، `UpdateTextTest.kt`؛ دور شبیه‌ساز کامل
   (نصب درجا روی دیتابیس ۵٬۰۰۵ کالایی بدون از دست رفتن داده) در `android/CHANGELOG.md` و
   `android/README.md` ثبت شده است.
+- **بازبینی کد (همان ۲٫۱٫۱۲ / کد ۳۴؛ دارایی‌های ریلیز و مانیفست درجا جایگزین شدند، برچسب دست‌نخورده):**
+  `@Volatile` برای `downloadGeneration`، گرفتن اتمی نشان «در حال بررسی» با compare-and-set در
+  `checkNow()`، نادیده‌گرفتن `Content-Length` بزرگ‌تر از سقف APK، `formatUpdateSize` بدون ضرب در ۱۰
+  (بدون سرریز `Long`)، تحمل یک BOM ابتدای فایل در `Json.parse`، ثبت اتصال دانلود پیش از سنجش نسل، و
+  تبدیل خطاهای پیش‌بینی‌نشده به حالت «شبکه» (بدون بلعیدن لغو) تا بررسی خودکار برنامه را نبندد. دو
+  تست تازه (BOM و `Long.MAX_VALUE`)؛ ۱۲۴ تست / ۱۹ فایل و همان ۷ هشدار lint.
 - **انتشار نسخه‌های بعدی:** پس از ساخت APK و ایجاد GitHub Release، `public/android-update.json` باید
   با `versionCode`/`versionName`، آدرس همان دارایی، SHA-256 حروف کوچک، `sizeBytes` و نکته‌های فارسی
   به‌روز و `dist/` روی `gh-pages` منتشر شود.

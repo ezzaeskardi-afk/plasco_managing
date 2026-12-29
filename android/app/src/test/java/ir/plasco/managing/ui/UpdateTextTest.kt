@@ -16,6 +16,16 @@ class UpdateTextTest {
     }
 
     @Test
+    fun `huge sizes do not overflow long arithmetic`() {
+        // 1 TiB = 1,048,576 MiB exactly; the old bytes*10 formula overflowed near Long.MAX_VALUE.
+        assertEquals("۱٬۰۴۸٬۵۷۶ مگابایت", formatUpdateSize(1024L * 1024L * 1024L * 1024L))
+        val huge = formatUpdateSize(Long.MAX_VALUE)
+        assertTrue(huge.endsWith(" مگابایت"))
+        assertTrue(!huge.contains("-"))
+        assertEquals("۸٬۷۹۶٬۰۹۳٬۰۲۲٬۲۰۸ مگابایت", huge)
+    }
+
+    @Test
     fun `every failure has its own persian message`() {
         val download = UpdateFailure.entries.map { updateFailureMessage(it) }
         val checks = UpdateFailure.entries.map { checkFailureMessage(it) }

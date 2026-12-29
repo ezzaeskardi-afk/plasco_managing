@@ -14,7 +14,12 @@ object Json {
 
     private const val MAX_DEPTH = 32
 
-    fun parse(text: String): Any? = Reader(text).document()
+    fun parse(text: String): Any? {
+        // یک BOM ابتدای فایل (که ویرایشگرهای ویندوز گاهی اضافه می‌کنند) نباید
+        // خواندن مانیفست را خراب کند؛ بقیهٔ متن همچنان سخت‌گیرانه خوانده می‌شود.
+        val source = if (text.isNotEmpty() && text[0] == '\uFEFF') text.substring(1) else text
+        return Reader(source).document()
+    }
 
     private class Reader(private val text: String) {
         private var pos = 0

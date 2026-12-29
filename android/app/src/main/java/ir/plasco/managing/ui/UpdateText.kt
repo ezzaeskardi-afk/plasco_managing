@@ -29,7 +29,10 @@ internal fun formatUpdateSize(bytes: Long): String {
     if (bytes < 1024L * 1024L) {
         return Fa.update.sizeKb.replace("{size}", formatNumber((bytes + 1023L) / 1024L))
     }
-    val tenths = (bytes * 10L + 512L * 1024L) / (1024L * 1024L)
+    // همان گردکردنِ (bytes * 10 + 512 KiB) / 1 MiB ولی بدون ضربِ bytes در ۱۰،
+    // تا حتی عددهای بزرگ (مثلاً هدر Content-Length خراب) سرریز Long ندهند.
+    val unit = 1024L * 1024L
+    val tenths = (bytes / unit) * 10L + ((bytes % unit) * 10L + 512L * 1024L) / unit
     val whole = formatNumber(tenths / 10L)
     val fraction = (tenths % 10L).toInt()
     val text = if (fraction == 0) whole else whole + "٫" + toPersianDigits(fraction.toString())

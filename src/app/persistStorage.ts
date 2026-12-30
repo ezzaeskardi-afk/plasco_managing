@@ -46,6 +46,28 @@ export async function requestPersist(): Promise<PersistState> {
 }
 
 /**
+ * True when the browser refused a write because the device/quota is full
+ * (IndexedDB restore, localStorage writes). Browsers disagree on the shape:
+ * Chrome uses a DOMException named QuotaExceededError, Firefox adds code 1014,
+ * older WebKit uses code 22, and Dexie can wrap the original in `inner`.
+ */
+export function isStorageFullError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const candidate = error as {
+    name?: unknown;
+    code?: unknown;
+    message?: unknown;
+    inner?: unknown;
+  };
+  const name = typeof candidate.name === 'string' ? candidate.name : '';
+  if (name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED') return true;
+  if (candidate.code === 22 || candidate.code === 1014) return true;
+  const inner = candidate.inner;
+  if (inner && inner !== error && isStorageFullError(inner)) return true;
+  return typeof candidate.message === 'string' && /quota/i.test(candidate.message);
+}
+
+/**
  * First run of the app only: ask once and record that we did, so a browser that
  * would prompt on every start (Firefox) asks at most once. The flag is read from
  * the table directly — a live query would hand out the defaults before the row

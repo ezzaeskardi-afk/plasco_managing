@@ -13,16 +13,22 @@ export function MovementRow({
   locationName,
   productName,
   showUndo = true,
+  alreadyUndone = false,
   onUndone,
 }: {
   movement: Movement;
   locationName?: string;
   productName?: string;
   showUndo?: boolean;
+  /** A compensating undo row already exists for this movement (same rule as Android). */
+  alreadyUndone?: boolean;
   onUndone?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const undone = Boolean(movement.undoOf);
+  // Set when this row itself was reversed from here, so the button disappears
+  // at once even if the list still holds the pre-undo page.
+  const [undoneHere, setUndoneHere] = useState(false);
+  const undone = Boolean(movement.undoOf) || alreadyUndone || undoneHere;
 
   return (
     <li className="flex min-h-16 items-center gap-3 border-b border-line px-4 last:border-b-0">
@@ -48,9 +54,11 @@ export function MovementRow({
           disabled={busy}
           aria-label={fa.actions.undo}
           onClick={async () => {
+            if (busy) return;
             setBusy(true);
             try {
               await undoMovement(movement.id);
+              setUndoneHere(true);
               toastSuccess(fa.stock.undone);
               onUndone?.();
               // Undoing a receive puts pieces back: a half-reverted import may
@@ -64,10 +72,13 @@ export function MovementRow({
                   fa.stock.insufficient,
                   fa.stock.insufficientHint.replace('{available}', formatQty(error.available)),
                 );
+              } else if (error instanceof AlreadyUndoneError) {
+                // Another tab or an earlier tap got there first. The movement
+                // *is* undone; say so and stop offering the undo.
+                setUndoneHere(true);
+                toastError(fa.movements.alreadyUndone);
               } else {
-                toastError(
-                  error instanceof AlreadyUndoneError ? fa.stock.undoFailed : fa.errors.title,
-                );
+                toastError(fa.errors.title);
               }
             } finally {
               setBusy(false);

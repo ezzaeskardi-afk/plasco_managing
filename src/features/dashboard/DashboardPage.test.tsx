@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AppProviders } from '@/app/providers';
@@ -41,5 +41,21 @@ describe('DashboardPage', () => {
     expect(await screen.findByText(fa.dashboard.costValue)).toBeTruthy();
     expect(await screen.findByText(fa.dashboard.potentialProfit)).toBeTruthy();
     expect(await screen.findByText(fa.dashboard.byLocation)).toBeTruthy();
+  });
+
+  it('marks the original row undone in recent movements so it cannot be undone twice', async () => {
+    await seedSynthetic({ count: 2, brands: 1 }, db);
+    renderDashboard();
+
+    const undoButtons = await screen.findAllByRole('button', { name: fa.actions.undo });
+    expect(undoButtons).toHaveLength(2);
+    fireEvent.click(undoButtons[0]!);
+
+    // A new undo row lands on top (marked because it has undoOf), and the
+    // original row is marked too, so only the untouched movement keeps a button.
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: fa.actions.undo })).toHaveLength(1);
+    });
+    expect(screen.getAllByText(new RegExp(fa.movements.undoneBy))).toHaveLength(2);
   });
 });

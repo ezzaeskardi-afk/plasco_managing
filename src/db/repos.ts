@@ -500,3 +500,20 @@ export async function listMovements(
   filtered.sort((a, b) => b.at - a.at);
   return limit != null ? filtered.slice(0, limit) : filtered;
 }
+
+/**
+ * Subset of `ids` that already has a compensating undo movement. A filtered
+ * list (e.g. a custom date range that ends before the undo happened) cannot
+ * see the undo row itself, so the page asks the ledger instead of guessing.
+ */
+export async function listUndoneMovementIds(
+  ids: readonly ID[],
+  target: PlascoDb = db,
+): Promise<ID[]> {
+  if (ids.length === 0) return [];
+  const wanted = new Set(ids);
+  const rows = await target.movements
+    .filter((m) => m.undoOf != null && wanted.has(m.undoOf))
+    .toArray();
+  return rows.flatMap((m) => (m.undoOf ? [m.undoOf] : []));
+}

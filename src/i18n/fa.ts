@@ -259,6 +259,7 @@ export const fa = {
     delta: 'تغییر',
     undoOf: 'واگردِ',
     undoneBy: 'واگردشده',
+    alreadyUndone: 'این حرکت قبلاً واگرد شده.',
   },
   stocktake: {
     title: 'شمارش انبار',
@@ -429,6 +430,8 @@ export const fa = {
     quantitySkipped: 'موجودی ثبت نمی‌شود: برای این سطر مکان انتخاب نکرده‌ای',
     needLocation: 'برای ثبت موجودی، یک مکان انتخاب کن.',
     restoreDone: 'بکاپ آورده شد.',
+    restoreFailed: 'بکاپ آورده نشد.',
+    storageFull: 'حافظهٔ مرورگر پر شد؛ جای خالی کن و دوباره امتحان کن.',
     renumbered: '{count} کد کالا عوض شد، چون با دستگاه دیگری یکی بود.',
     lastBackup: 'آخرین بکاپ',
     never: 'هنوز',

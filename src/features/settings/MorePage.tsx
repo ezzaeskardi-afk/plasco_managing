@@ -30,7 +30,12 @@ import {
   onInstallChange,
   promptInstall,
 } from '@/app/install';
-import { readPersistState, requestPersist, type PersistState } from '@/app/persistStorage';
+import {
+  isStorageFullError,
+  readPersistState,
+  requestPersist,
+  type PersistState,
+} from '@/app/persistStorage';
 import { useSettings } from '@/app/settings-context';
 import { saveBlob } from '@/features/importexport/spreadsheet';
 import { SiteQrCode } from './SiteQrCode';
@@ -113,7 +118,14 @@ export function MorePage() {
       await update({ lastBackupAt: Date.now() });
       toastSuccess(fa.importexport.backupCreate);
     } catch (error) {
-      toastError(fa.errors.backupFailed, error instanceof Error ? error.message : undefined);
+      toastError(
+        fa.errors.backupFailed,
+        isStorageFullError(error)
+          ? fa.importexport.storageFull
+          : error instanceof Error
+            ? error.message
+            : undefined,
+      );
     } finally {
       setBackupBusy(false);
     }

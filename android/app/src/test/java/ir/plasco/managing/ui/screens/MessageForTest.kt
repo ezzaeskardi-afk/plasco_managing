@@ -1,5 +1,6 @@
 package ir.plasco.managing.ui.screens
 
+import ir.plasco.managing.data.BackupInvalidException
 import ir.plasco.managing.data.InsufficientStockException
 import ir.plasco.managing.data.LocationHasDraftException
 import ir.plasco.managing.data.LocationHasStockException
@@ -8,6 +9,7 @@ import ir.plasco.managing.domain.formatNumber
 import ir.plasco.managing.ui.Fa
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.io.IOException
 
 class MessageForTest {
 
@@ -35,5 +37,19 @@ class MessageForTest {
     fun `unknown errors keep their message and blank errors get the fallback`() {
         assertEquals("boom", messageFor(IllegalStateException("boom")))
         assertEquals(Fa.errors.failed, messageFor(IllegalStateException()))
+    }
+
+    @Test
+    fun `backup errors map a full disk to the Persian space message`() {
+        assertEquals(
+            Fa.backup.noSpace,
+            restoreErrorText(IOException("write failed: ENOSPC (No space left on device)")),
+        )
+        assertEquals(
+            Fa.backup.noSpace,
+            restoreErrorText(IOException("copy failed", IOException("No space left on device"))),
+        )
+        assertEquals("boom", restoreErrorText(IOException("boom")))
+        assertEquals(Fa.backup.invalid, restoreErrorText(BackupInvalidException("x")))
     }
 }

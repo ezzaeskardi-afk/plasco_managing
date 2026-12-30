@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlascoDb } from '@/db/dexie';
 import { getSettings } from '@/db/repos';
-import { askPersistOnFirstRun, persistSupported, readPersistState, requestPersist } from './persistStorage';
+import {
+  askPersistOnFirstRun,
+  isStorageFullError,
+  persistSupported,
+  readPersistState,
+  requestPersist,
+} from './persistStorage';
 
 let db: PlascoDb;
 let dbIndex = 0;
@@ -69,5 +75,19 @@ describe('persistStorage', () => {
     expect(await askPersistOnFirstRun(db)).toBe('unsupported');
     expect((await getSettings(db)).persistAskedAt).toBeTruthy();
     expect(await askPersistOnFirstRun(db)).toBeNull();
+  });
+
+  it('recognises full-storage errors across browsers and Dexie wrappers', () => {
+    expect(isStorageFullError(new DOMException('quota', 'QuotaExceededError'))).toBe(true);
+    expect(isStorageFullError({ name: 'NS_ERROR_DOM_QUOTA_REACHED' })).toBe(true);
+    expect(isStorageFullError({ name: 'UnknownError', code: 22 })).toBe(true);
+    expect(isStorageFullError({ name: 'UnknownError', code: 1014 })).toBe(true);
+    expect(isStorageFullError({ name: 'AbortError', inner: { name: 'QuotaExceededError' } })).toBe(
+      true,
+    );
+    expect(isStorageFullError(new Error('The quota has been exceeded.'))).toBe(true);
+    expect(isStorageFullError(new Error('boom'))).toBe(false);
+    expect(isStorageFullError(null)).toBe(false);
+    expect(isStorageFullError('QuotaExceededError')).toBe(false);
   });
 });

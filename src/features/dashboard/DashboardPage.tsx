@@ -57,6 +57,10 @@ export function DashboardPage() {
   const brands = useLiveQuery(() => listBrands(), []);
   const categories = useLiveQuery(() => listCategories(), []);
   const movements = useLiveQuery(() => listMovements({ limit: 5 }), []);
+  const undoneIds = useMemo(
+    () => new Set((movements ?? []).flatMap((m) => (m.undoOf ? [m.undoOf] : []))),
+    [movements],
+  );
 
   const summary = useMemo(() => valuate(products ?? [], levels ?? []), [products, levels]);
   const alerts = useMemo(() => stockAlerts(products ?? [], levels ?? []), [products, levels]);
@@ -240,6 +244,7 @@ export function DashboardPage() {
                 movement={movement}
                 locationName={locationNames.get(movement.locationId)}
                 productName={productNames.get(movement.productId)}
+                alreadyUndone={undoneIds.has(movement.id)}
               />
             ))}
           </ul>

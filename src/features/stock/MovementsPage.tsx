@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo, useState } from 'react';
 import { EmptyState, Select } from '@/components/ui/misc';
 import { Input, Label } from '@/components/ui/input';
-import { listLocations, listMovements, listProducts } from '@/db/repos';
+import { listLocations, listMovements, listProducts, listUndoneMovementIds } from '@/db/repos';
 import type { MovementType } from '@/db/types';
 import { displayProductName, formatJalali } from '@/domain/format';
 import { fa } from '@/i18n/fa';
@@ -55,6 +55,12 @@ export function MovementsPage() {
       }),
     [type, locationId, rangeWindow.from, rangeWindow.to],
   );
+
+  // The undo row is usually on the same page, but a custom range that ends
+  // before the undo happened filters it out; the ledger still knows.
+  const movementIds = useMemo(() => (movements ?? []).map((m) => m.id), [movements]);
+  const undoneRows = useLiveQuery(() => listUndoneMovementIds(movementIds), [movementIds]);
+  const undoneIds = useMemo(() => new Set(undoneRows ?? []), [undoneRows]);
 
   const productMap = useMemo(() => new Map((products ?? []).map((p) => [p.id, p])), [products]);
   const locationMap = useMemo(
@@ -139,6 +145,7 @@ export function MovementsPage() {
                 movement={movement}
                 locationName={locationMap.get(movement.locationId)}
                 productName={product ? displayProductName(product.name) : undefined}
+                alreadyUndone={undoneIds.has(movement.id)}
               />
             );
           })}

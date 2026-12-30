@@ -578,5 +578,27 @@ internal fun restoreErrorText(error: Throwable): String = when {
                 Fa.backup.photosTooLarge
             else -> Fa.backup.invalid
         }
+    isNoSpaceError(error) -> Fa.backup.noSpace
     else -> error.message ?: Fa.errors.failed
+}
+
+/**
+ * کش برنامه، حافظهٔ گوشی یا مقصد SAF پر شده است؛ پیام خام سیستم
+ * («write failed: ENOSPC ...») نباید به کاربر نشان داده شود.
+ */
+private fun isNoSpaceError(error: Throwable): Boolean {
+    var current: Throwable? = error
+    var depth = 0
+    while (current != null && depth < 3) {
+        val message = current.message
+        if (message != null &&
+            (message.contains("ENOSPC", ignoreCase = true) ||
+                message.contains("No space left", ignoreCase = true))
+        ) {
+            return true
+        }
+        current = current.cause
+        depth += 1
+    }
+    return false
 }

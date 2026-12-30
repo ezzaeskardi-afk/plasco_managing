@@ -14,7 +14,12 @@ import {
   type DataFootprint,
 } from '@/db/maintenance';
 import { listBrands, listCategories, listDeletedProducts, listLocations, listProducts, listStockLevels } from '@/db/repos';
-import { readPersistState, requestPersist, type PersistState } from '@/app/persistStorage';
+import {
+  isStorageFullError,
+  readPersistState,
+  requestPersist,
+  type PersistState,
+} from '@/app/persistStorage';
 import { formatJalali, formatQty } from '@/domain/format';
 import { fa } from '@/i18n/fa';
 import { toastError, toastSuccess } from '@/lib/toast';
@@ -223,9 +228,11 @@ export function DataPage() {
       const detail =
         error instanceof BackupInvalidError
           ? backupErrorText(error.detail)
-          : error instanceof Error
-            ? error.message
-            : undefined;
+          : isStorageFullError(error)
+            ? fa.importexport.storageFull
+            : error instanceof Error
+              ? error.message
+              : undefined;
       toastError(fa.errors.backupFailed, detail);
     } finally {
       setBusy(false);
@@ -259,12 +266,16 @@ export function DataPage() {
       }
       await refreshFootprint();
     } catch (error) {
-      const detail =
-        error instanceof BackupInvalidError ? backupErrorText(error.detail) : undefined;
-      toastError(
-        fa.importexport.invalidBackup,
-        detail ?? (error instanceof Error ? error.message : undefined),
-      );
+      if (isStorageFullError(error)) {
+        toastError(fa.importexport.restoreFailed, fa.importexport.storageFull);
+      } else if (error instanceof BackupInvalidError) {
+        toastError(fa.importexport.invalidBackup, backupErrorText(error.detail));
+      } else {
+        toastError(
+          fa.importexport.restoreFailed,
+          error instanceof Error ? error.message : undefined,
+        );
+      }
     } finally {
       setBusy(false);
     }

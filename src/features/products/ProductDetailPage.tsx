@@ -8,7 +8,7 @@ import {
   Truck,
   Wand2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { MoneyText, LockedValue, Section } from '@/components/common/Kpi';
 import { StockStack } from '@/components/common/StockStack';
@@ -54,6 +54,10 @@ export function ProductDetailPage() {
   const brands = useLiveQuery(() => listBrands(), []);
   const categories = useLiveQuery(() => listCategories(), []);
   const movements = useLiveQuery(() => listMovements({ productId: id, limit: 20 }), [id]);
+  const undoneIds = useMemo(
+    () => new Set((movements ?? []).flatMap((m) => (m.undoOf ? [m.undoOf] : []))),
+    [movements],
+  );
   const priceChanges = useLiveQuery<PriceChange[]>(
     () => (id ? listPriceChanges(id) : Promise.resolve<PriceChange[]>([])),
     [id],
@@ -238,6 +242,7 @@ export function ProductDetailPage() {
                 key={movement.id}
                 movement={movement}
                 locationName={locationName(movement.locationId)}
+                alreadyUndone={undoneIds.has(movement.id)}
               />
             ))}
           </ul>

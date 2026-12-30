@@ -332,6 +332,7 @@ object Fa {
         const val localStats = "{products} کالا · {photos} عکس · {movements} حرکت"
         const val invalid = "این فایل بکاپ پلاسکو نیست."
         const val fileFailed = "فایل باز نشد."
+        const val noSpace = "حافظهٔ گوشی پر شد؛ کمی فضا خالی کن و دوباره امتحان کن."
         const val newerFile =
             "این بکاپ از خودِ برنامه جدیدتر است (نسخهٔ {version}). اول برنامه را روی همهٔ دستگاه‌ها به‌روز کن، بعد این فایل را برگردان."
         const val contents = "داخل فایل: {products} کالا، {photos} عکس، {movements} حرکت"

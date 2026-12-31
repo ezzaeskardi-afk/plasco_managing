@@ -207,6 +207,13 @@
 - **انتشار نسخه‌های بعدی:** پس از ساخت APK و ایجاد GitHub Release، `public/android-update.json` باید
   با `versionCode`/`versionName`، آدرس همان دارایی، SHA-256 حروف کوچک، `sizeBytes` و نکته‌های فارسی
   به‌روز و `dist/` روی `gh-pages` منتشر شود.
+- **بررسی خودکار مانیفست (۲٫۱٫۱۳، منتشرنشده):** `scripts/check-android-update.mjs` و
+  `npm run check:android-update` (بخشی از `npm run verify`) پنج جای نسخه را مقایسه می‌کنند، فیلدهای
+  مانیفست را با همان قواعد `UpdateManifest.parse` و آدرس دقیق
+  `releases/download/v<version>/plasco-managing-<version>.apk` می‌سنجند، با `--apk <path>` SHA-256 و
+  حجم APK را کنترل می‌کنند، با `--write --apk <path>` فیلدهای ساخت را بازمی‌سازند (نکته‌ها
+  دست‌نخورده) و با `--live` مانیفست `gh-pages` و فایل APK روی گیت‌هاب را مقایسه می‌کنند. بدون
+  `--apk` مسیر APK حدس زده نمی‌شود (خروجی‌های debug/x86 قدیمی در `build/outputs` هستند).
 
 ## ۷) واگرد وب، پیام حافظهٔ پر و بازبینی بکاپ (۲٫۱٫۱۳)
 
@@ -225,8 +232,22 @@
   (`src/app/persistStorage.ts`) در بکاپ/بازیابی `DataPage` و بکاپ سریع `MorePage` پیام فارسی
   `fa.importexport.storageFull` و عنوان `restoreFailed` («بکاپ آورده نشد.») می‌دهد؛ اندروید در
   `restoreErrorText` (`DataScreen.kt`) با `isNoSpaceError` روی زنجیرهٔ علت، `ENOSPC`/`No space left`
-  را به `Fa.backup.noSpace` تبدیل می‌کند. پیش‌بررسی فضای خالی عمداً اضافه نشد (اندازهٔ مقصد SAF از
-  قبل معلوم نیست و `StatFs` می‌تواند اشتباه رد کند).
+  را به `Fa.backup.noSpace` تبدیل می‌کند.
+- **پالایش پس از انتشار ۲٫۱٫۱۳ (منتشرنشده؛ در بیلد منتشرشدهٔ گیت‌هاب نیست):** اندروید حالا
+  `ui/screens/ErrorText.kt` مشترک دارد: `isNoSpaceError` (زنجیرهٔ علت تا عمق ۴)، `isDatabaseError`،
+  `importErrorText` (حافظهٔ پر → `Fa.backup.noSpace`، فایل ناخواندنی → `badFile`، سرریز موجودی →
+  `stockOverflow`، کد تمام‌شده/کالای پیدانشده → پیام‌های خودشان، خطای فنی SQLite/IO → پیام پیش‌فرض
+  فارسی همان عمل) و `restoreSpaceNeeded` (رمزدار ۲ برابر + حاشیهٔ ۸ مگابایت). انتخاب فایل، نگاه اول،
+  ثبت، واگرد ایمپورت و خروجی اکسل/CSV در `ImportExportPanels` و `restoreErrorText` همه از آن
+  استفاده می‌کنند، و `DataScreen` پیش‌بررسی فضای خالی واقعی `cacheDir` را پیش از کپی فایل انتخاب‌شده،
+  بعد از کپی و پیش از `backup.restore` انجام می‌دهد (اندازهٔ مقصد SAF هنوز از قبل معلوم نیست، ولی
+  خطای حافظهٔ پر موقع نوشتن هم گرفته و فارسی می‌شود). در وب `src/features/importexport/errorText.ts`
+  (`storageOrErrorMessage`) همین نگاشت را در `ImportWizard` (انتخاب/ثبت)، `undoImport.reportUndoError`
+  و `DataPage` (خروجی، هرس، بکاپ) یکدست کرد. تست‌های تازه: `ErrorTextTest.kt` (۴)،
+  `errorText.test.ts` (۲) و `undoError.test.ts` (۲). آزمایش دود روی شبیه‌ساز پنجره‌دار با بیلد آزمایشی
+  R8 (فیلتر موقت `x86_64`، برگشت‌خورده؛ APK/AAB منتشرشده دست‌نخورده): نصب روی ۲٫۱٫۱۳ با دادهٔ سالم
+  (۵٬۰۰۵ کالا / ۲۵٬۰۱۴ حرکت / ۱۲٬۹۸۶ سطح)، خروجی بکاپ ۷۵۲٬۵۶۳ بایت و پیش‌بررسی فضای خالی/دیالوگ
+  خلاصهٔ بازیابی، صفر کرش.
 - **بکاپ و انتقال (فقط بازبینی، بدون تغییر کد قالب):** عکس اصلی ۵ مگی هیچ‌وقت ذخیره نمی‌شود؛ هر دو
   نسخه موقع گرفتن تا ۸۰۰ پیکسل (JPEG کیفیت ۷۵) + بندانگشتی ۱۶۰ پیکسل کوچک می‌کنند (`photo.ts` /
   `PhotoCodec.kt`). اندازه‌گیری واقعی: عکس ۴۶۶ کیلوبایتی ← ۳۴ + ~۵ کیلوبایت؛ عکس پرجزئیات ۲٫۱

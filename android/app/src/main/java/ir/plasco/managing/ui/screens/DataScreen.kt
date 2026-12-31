@@ -51,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -142,6 +143,12 @@ fun DataScreen(onBack: () -> Unit) {
     suspend fun inspect(file: File, password: String?, keepOnError: Boolean) {
         setBusy(true)
         try {
+            // پاکت رمزدار برای باز شدن به یک فایل موقت دوم در cache نیاز دارد؛
+            // اگر جا نیست همان اول پیام فارسی بده، نه IOException خام.
+            val needsRoom = withContext(Dispatchers.IO) {
+                BackupCrypto.isEncrypted(file) && usableBytes(context.cacheDir) < restoreSpaceNeeded(file.length(), encrypted = true)
+            }
+            if (needsRoom) throw IOException("No space left on device")
             val info = container.backup.inspect(file, password)
             container.dataOps.update {
                 it.copy(
@@ -243,6 +250,11 @@ fun DataScreen(onBack: () -> Unit) {
                     if (declared != null && declared > maxFile) {
                         throw BackupInvalidException("file-too-large")
                     }
+                    if (declared != null && declared > 0 &&
+                        usableBytes(context.cacheDir) < declared + RESTORE_SPACE_MARGIN_BYTES
+                    ) {
+                        throw IOException("No space left on device")
+                    }
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException(Fa.backup.fileFailed)
                     stream.use { input ->
@@ -261,7 +273,13 @@ fun DataScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-                if (BackupCrypto.isEncrypted(copied)) {
+                val encrypted = withContext(Dispatchers.IO) { BackupCrypto.isEncrypted(copied) }
+                val roomForWork = withContext(Dispatchers.IO) {
+                    !encrypted ||
+                        usableBytes(context.cacheDir) >= restoreSpaceNeeded(copied.length(), encrypted = true)
+                }
+                if (!roomForWork) throw IOException("No space left on device")
+                if (encrypted) {
                     container.dataOps.update {
                         it.copy(lockedPath = copied.absolutePath, passwordError = null)
                     }
@@ -305,6 +323,11 @@ fun DataScreen(onBack: () -> Unit) {
             }
             container.appScope.launch {
                 try {
+                    val hasRoom = withContext(Dispatchers.IO) {
+                        val encrypted = BackupCrypto.isEncrypted(file)
+                        usableBytes(context.cacheDir) >= restoreSpaceNeeded(file.length(), encrypted)
+                    }
+                    if (!hasRoom) throw IOException("No space left on device")
                     val result = container.backup.restore(file, mode, password)
                     // Persisted drafts (stock-take counts, pending product photo)
                     // were typed against the old data; both replace and merge can
@@ -580,25 +603,4 @@ internal fun restoreErrorText(error: Throwable): String = when {
         }
     isNoSpaceError(error) -> Fa.backup.noSpace
     else -> error.message ?: Fa.errors.failed
-}
-
-/**
- * کش برنامه، حافظهٔ گوشی یا مقصد SAF پر شده است؛ پیام خام سیستم
- * («write failed: ENOSPC ...») نباید به کاربر نشان داده شود.
- */
-private fun isNoSpaceError(error: Throwable): Boolean {
-    var current: Throwable? = error
-    var depth = 0
-    while (current != null && depth < 3) {
-        val message = current.message
-        if (message != null &&
-            (message.contains("ENOSPC", ignoreCase = true) ||
-                message.contains("No space left", ignoreCase = true))
-        ) {
-            return true
-        }
-        current = current.cause
-        depth += 1
-    }
-    return false
 }

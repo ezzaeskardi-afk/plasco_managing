@@ -24,6 +24,7 @@ import { formatJalali, formatQty } from '@/domain/format';
 import { fa } from '@/i18n/fa';
 import { toastError, toastSuccess } from '@/lib/toast';
 import { useSettings } from '@/app/settings-context';
+import { storageOrErrorMessage } from './errorText';
 import { ImportWizard } from './ImportWizard';
 import { buildCsv, buildWorkbook, saveBlob } from './spreadsheet';
 import { confirmAndUndoImport } from './undoImport';
@@ -201,7 +202,7 @@ export function DataPage() {
         if (saved !== 'cancelled') toastSuccess(fa.importexport.exportCsv);
       }
     } catch (error) {
-      toastError(fa.errors.title, error instanceof Error ? error.message : undefined);
+      toastError(fa.errors.title, storageOrErrorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -226,13 +227,7 @@ export function DataPage() {
       );
     } catch (error) {
       const detail =
-        error instanceof BackupInvalidError
-          ? backupErrorText(error.detail)
-          : isStorageFullError(error)
-            ? fa.importexport.storageFull
-            : error instanceof Error
-              ? error.message
-              : undefined;
+        error instanceof BackupInvalidError ? backupErrorText(error.detail) : storageOrErrorMessage(error);
       toastError(fa.errors.backupFailed, detail);
     } finally {
       setBusy(false);
@@ -294,7 +289,7 @@ export function DataPage() {
         toastSuccess(fa.importexport.prunePricesNone);
       }
     } catch (error) {
-      toastError(fa.errors.title, error instanceof Error ? error.message : undefined);
+      toastError(fa.errors.title, storageOrErrorMessage(error));
     } finally {
       setBusy(false);
     }

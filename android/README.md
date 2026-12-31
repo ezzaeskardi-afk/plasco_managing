@@ -295,15 +295,28 @@ CameraX 1.6.2، ML Kit `barcode-scanning` 17.3.0، `compileSdk 37`، `minSdk 26`
 
 ## تست روی شبیه‌ساز
 
-یک AVD آزمایشی روی همین کامپیوتر ساخته شده: `E:\avd\plasco.avd` با تصویر
-`system-images/android-33/google_apis/x86_64` و شتاب سخت‌افزاری WHPX. اجرای بی‌پنجره و نصب نسخهٔ نهایی:
+یک AVD آزمایشی روی همین کامپیوتر ساخته شده: `C:\Users\Ezza\Android\avd\plasco.avd` با تصویر
+`system-images/android-33/google_apis/x86_64` و شتاب سخت‌افزاری WHPX. مسیر واقعی AVD همین است
+(در یادداشت‌های دورهای قدیمی‌ترِ پایین‌تر `E:\avd` نوشته شده که دیگر وجود ندارد). شبیه‌ساز را
+**با پنجره** اجرا کن تا صفحه دیده شود — از `-no-window` استفاده نکن:
 
-```bash
-export ANDROID_AVD_HOME=E:/avd
-"$ANDROID_HOME/emulator/emulator" -avd plasco -no-snapshot -no-boot-anim -no-audio \
-  -no-window -gpu swiftshader_indirect -memory 2048 -port 5554 &
-adb install -r app/build/outputs/apk/release/app-release.apk
+```powershell
+$env:ANDROID_AVD_HOME = "C:\Users\Ezza\Android\avd"
+& "$env:ANDROID_HOME\emulator\emulator.exe" -avd plasco -no-snapshot -no-boot-anim `
+  -gpu swiftshader_indirect -memory 2048 -port 5554
 ```
+
+APK نهایی نسخه (خروجی `assembleRelease`) فقط دو معماری گوشی `arm64-v8a` و `armeabi-v7a` را دارد و
+روی شبیه‌ساز `x86_64` نصب نمی‌شود. برای آزمایش روی شبیه‌ساز یکی از این دو را بردار:
+
+- **بیلد debug** (بیشتر دورها با همین شد): `gradlew --offline assembleDebug` و سپس
+  `adb install -r app/build/outputs/apk/debug/app-debug.apk`. این بیلد کلید debug دارد و روی نصب
+  release نمی‌نشیند؛ اگر نسخهٔ release روی شبیه‌ساز بود اول حذفش کن (`adb uninstall ir.plasco.managing`).
+- **بیلد R8 آزمایشی:** موقتاً در بلوک `release` در `app/build.gradle.kts` خط
+  `ndk { abiFilters += "x86_64" }` را اضافه کن، `assembleRelease` بگیر (با همان کلید release امضا
+  می‌شود)، روی شبیه‌ساز نصب کن و **پیش از ساخت نهایی همان خط را بردار** تا APK نهایی فقط دو
+  معماری گوشی را داشته باشد. دورهای نصب درجا/به‌روزرسانی ۲٫۱٫۱۲ و ۲٫۱٫۱۳ با همین بیلد آزمایشی
+  آزموده شدند.
 
 چهار نکته که وقت می‌گیرند: کیبورد نرم لمس و کشیدن نیمهٔ پایین صفحه را می‌بلعد (اول `input keyevent 4`
 تا واقعاً بسته شود)، کشیدن از روی کادر متنی فقط متن را انتخاب می‌کند (از حاشیهٔ خالی بکش)،
@@ -1062,6 +1075,61 @@ adb install -r app/build/outputs/apk/release/app-release.apk
   با همان کلید V2 (`8c4e4b0b…`)، `versionCode 35` / `versionName 2.1.13`، مجوزهای `CAMERA`،
   `INTERNET`، `REQUEST_INSTALL_PACKAGES`، `ACCESS_NETWORK_STATE` و مجوز dynamic-receiver. این دور
   روی شبیه‌ساز اجرا نشد (مسیرهای اندرویدی تغییر رفتاری جز پیام خطای حافظهٔ پر ندارند).
+
+### دور سی و دوم — پالایش پس از انتشار: پیام حافظهٔ پر در همهٔ مسیرها، پیش‌بررسی فضا، اسکریپت مانیفست و مسیر درست شبیه‌ساز (۲٫۱٫۱۳ / کد ۳۵، منتشرنشده)
+
+- **حافظهٔ پر — اندروید:** `ui/screens/ErrorText.kt` تازه شد: `isNoSpaceError` (زنجیرهٔ علت تا عمق ۴؛
+  `ENOSPC`، `No space left`، `sqlite_full`، `database or disk is full`، `disk is full`،
+  `not enough space`)، `isDatabaseError`، `restoreSpaceNeeded(bytes, encrypted)` (رمزدار ۲ برابر +
+  حاشیهٔ ۸ مگابایت، چون رمزگشایی یک فایل موقت دوم در کش می‌سازد)، `usableBytes` با
+  `@SuppressLint("UsableSpace")` محدود (هشدار lint دوباره همان ۷ هشدار عمدی شد) و `importErrorText`.
+  حالا انتخاب فایل، نگاه اول، ثبت، واگرد ایمپورت و خروجی اکسل/CSV هم خطای پر بودن حافظه را به
+  «حافظهٔ گوشی پر شد…» (`Fa.backup.noSpace`) نشان می‌دهند؛ `FileUnreadableException` → `badFile`،
+  `StockOverflowException`/`StockOverflow` → `Fa.movements.stockOverflow`، `ProductCodeExhausted` →
+  `Fa.errors.codeExhausted`، `ProductNotFound` → `Fa.errors.noProduct` و خطای فنی SQLite/IO به پیام
+  پیش‌فرض فارسی همان عمل می‌افتد. در `DataScreen` پیش‌بررسی فضای خالی `cacheDir` پیش از کپی فایل
+  انتخاب‌شده، بعد از کپی و پیش از `backup.restore` اضافه شد (خطای `No space left on device` که
+  `restoreErrorText` آن را به `Fa.backup.noSpace` می‌برد). تست تازهٔ `ErrorTextTest.kt` (۴ تست).
+- **حافظهٔ پر — وب:** `src/features/importexport/errorText.ts` (`storageOrErrorMessage`) اضافه شد و
+  `ImportWizard` (انتخاب فایل و ثبت)، `undoImport.reportUndoError` و `DataPage` (خروجی اکسل/CSV/بکاپ
+  و هرس تاریخچهٔ قیمت) خطای سهمیه/حافظه را به `fa.importexport.storageFull` نگاشت می‌کنند؛ مسیر بکاپ
+  `BackupInvalidError` را جدا نگه می‌دارد. تست‌های `errorText.test.ts` (۲) و `undoError.test.ts`
+  (۲، با دکسی واقعی و خطای سهمیه در `reportUndoError`).
+- **اسکریپت بررسی مانیفست به‌روزرسانی:** `scripts/check-android-update.mjs` + `npm run
+  check:android-update` که حالا بخشی از `npm run verify` است. پنج جای نسخه (هر دو خط ریشهٔ
+  `package-lock.json`، `package.json`، `src/app/version.ts`، `Version.kt`، `app/build.gradle.kts`) را
+  مقایسه می‌کند، فیلدهای `public/android-update.json` را با همان قواعد `UpdateManifest.parse`
+  (نسخهٔ ۱..Int.MAX، نام ≤ ۴۰ نویسه، `apkUrl` فقط زیر
+  `github.com/ezzaeskardi-afk/plasco_managing/releases/download/<v-tag>/plasco-managing-*.apk` بدون
+  query/fragment/رمز/پورت/`%`/`..`، `sha256` ۶۴ هگز حروف کوچک، `sizeBytes` تا ۱۰۰ مگابایت، `notes`
+  تا ۲۰ مورد هر کدام ≤ ۵۰۰) و سخت‌گیرانه‌تر برابری آدرس با
+  `/releases/download/v<version>/plasco-managing-<version>.apk` را می‌سنجد. با `--apk <path>`
+  SHA-256 و حجم APK را هم مقایسه می‌کند، `--write --apk <path>` فیلدهای ساخت را از روی نسخه‌ها و
+  APK بازتولید می‌کند (نکته‌ها دست‌نخورده) و `--live` مانیفست `gh-pages` و وجود/حجم APK روی گیت‌هاب
+  را کنترل می‌کند. آزموده شد: `--write` فایل فعلی را بایت‌به‌بایت بازساخت، دست‌کاری حجم خطا داد و
+  `--live` برابری مانیفست زنده و فایل ۱۲٬۱۶۲٬۵۱۶ بایتی را تأیید کرد.
+- **راهنمای شبیه‌ساز:** بخش «تست روی شبیه‌ساز» در بالای همین فایل درست شد: مسیر واقعی AVD
+  `C:\Users\Ezza\Android\avd\plasco.avd` (یادداشت‌های قدیمی‌تر `E:\avd` غلط‌اند)، اجرا **با پنجره**
+  (بدون `-no-window`) و این که APK نهایی فقط ARM است و روی شبیه‌ساز `x86_64` نصب نمی‌شود؛ برای
+  شبیه‌ساز بیلد debug یا بیلد R8 آزمایشی با فیلتر موقت `x86_64` (که پیش از ساخت نهایی برداشته
+  می‌شود) لازم است.
+- **بررسی:** وب `npm run verify` سبز (شامل `check:android-update`) با **۲۷۳ تست / ۲۹ فایل**
+  (`DashboardPage.test.tsx` هم اصلاح شد تا هر دو نشان «واگردشده» را پیش از پایان تست ببیند)؛ اندروید
+  `testDebugUnitTest lintDebug` سبز با **۱۲۹ تست / ۲۰ فایل**، ۰ خطا و همان ۷ هشدار lint
+  (`ChromeOsAbiSupport` + شش `UseKtx`). نسخه، برچسب، APK/AAB و ریلیز گیت‌هاب ۲٫۱٫۱۳ و `gh-pages`
+  دست‌نخورده ماندند (این تغییرات با نسخهٔ بعدی منتشر می‌شوند).
+- **آزمایش دود روی شبیه‌ساز:** بیلد آزمایشی R8 با فیلتر موقت `x86_64` در بلوک release (اندازهٔ
+  ۱۸٬۱۶۰٬۸۳۹ بایت، SHA-256 `c93f7a07…`، با همان کلید V2 `8c4e4b0b…`؛ فیلتر موقت پس از ساخت
+  برداشته شد و APK/AAB منتشرشده دست‌نخورده‌اند) با `adb install -r` روی نسخهٔ ۲٫۱٫۱۳ نصب شد. شبیه‌ساز
+  پنجره‌دار `plasco` (API 33) پس از ری‌استارت میزبان با پاک‌کردن قفل کهنهٔ `multiinstance.lock` دوباره
+  بالا آمد. داده‌ها سالم ماندند (`user_version=4`، ۵٬۰۰۵ کالا / ۲۵٬۰۱۴ حرکت / ۱۲٬۹۸۶ سطح)؛ خانه
+  «۳۵۲٫۹ هزار» عدد و «۵ هزار» کالا نشان داد، «بیشتر ← داده‌ها و بکاپ» با «۵٬۰۰۵ کالا · ۰ عکس ·
+  ۲۵٬۰۱۴ حرکت» باز شد، خروجی بکاپ از SAF فایل ۷۵۲٬۵۶۳ بایتی
+  `/sdcard/Download/plasco-backup-2026-12-31.zip` را ساخت («بکاپ آماده شد — ۵٬۰۰۵ کالا، ۰ عکس،
+  ۲۵٬۰۱۴ حرکت، ۷۳۴ کیلوبایت»)، بازیابی همان ZIP را از SAF انتخاب کرد، از پیش‌بررسی فضای خالی رد شد و
+  دیالوگ «این فایل بازیابی شود؟» (۵٬۰۰۵ کالا، ۰ عکس، ۲۵٬۰۱۴ حرکت) را نشان داد که بدون بازیابی بسته شد؛
+  در کش فایل موقتی نماند و `logcat` صفر `FATAL EXCEPTION`/ANR/SQLite داشت. شبیه‌ساز پنجره‌دار روشن
+  است و برنامه روی آن باز است.
 
 ## نکته‌ها
 

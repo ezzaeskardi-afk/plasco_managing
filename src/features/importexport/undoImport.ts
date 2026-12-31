@@ -11,6 +11,7 @@ import {
 import { formatQty } from '@/domain/format';
 import { fa } from '@/i18n/fa';
 import { toastAction, toastError, toastSuccess } from '@/lib/toast';
+import { storageOrErrorMessage } from './errorText';
 
 /** «سطل — انبار: ۴ عدد کم»; the shopkeeper reads which rows stay and why. */
 function rowLabel(row: ImportUndoBlockedRow): string {
@@ -183,6 +184,6 @@ function reportUndoError(error: unknown): false {
     toastError(fa.importexport.undoBlocked, `${blockedList(error.rows)} — ${fa.importexport.undoBlockedHint}`);
     return false;
   }
-  toastError(fa.errors.title, error instanceof Error ? error.message : undefined);
+  toastError(fa.errors.title, storageOrErrorMessage(error));
   return false;
 }

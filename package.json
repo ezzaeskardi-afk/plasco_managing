@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "check:rtl": "node scripts/check-rtl.mjs",
+    "check:android-update": "node scripts/check-android-update.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "icons": "node scripts/gen-icons.mjs",
@@ -18,7 +19,7 @@
     "preview:file": "npm run build && npm run preview:build",
     "dist:check": "node scripts/pack-dist.mjs --check",
     "dist:zip": "npm run build && node scripts/pack-dist.mjs",
-    "verify": "npm run typecheck && npm run lint && npm run check:rtl && npm run test && npm run build"
+    "verify": "npm run typecheck && npm run lint && npm run check:rtl && npm run check:android-update && npm run test && npm run build"
   },
   "dependencies": {
     "@fontsource-variable/vazirmatn": "^5.1.1",

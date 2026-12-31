@@ -9,7 +9,9 @@ import { listLocations } from '@/db/repos';
 import type { ID, SavedImportMapping } from '@/db/types';
 import { formatQty } from '@/domain/format';
 import { fa } from '@/i18n/fa';
+import { isStorageFullError } from '@/app/persistStorage';
 import { toastError, toastSuccess } from '@/lib/toast';
+import { storageOrErrorMessage } from './errorText';
 import { ImportReview, type ImportSummary } from './ImportReview';
 import { findSavedMapping, reconcileColumnMap, rememberMapping, toColumnMap } from './mappingMemory';
 import {
@@ -84,7 +86,11 @@ export function ImportWizard() {
       );
       setStep('map');
     } catch (error) {
-      toastError(fa.importexport.badFile, error instanceof FileUnreadableError ? undefined : String(error));
+      if (isStorageFullError(error)) {
+        toastError(fa.errors.title, fa.importexport.storageFull);
+      } else {
+        toastError(fa.importexport.badFile, error instanceof FileUnreadableError ? undefined : String(error));
+      }
     } finally {
       setBusy(false);
     }
@@ -130,7 +136,7 @@ export function ImportWizard() {
         toastSuccess(fa.importexport.commitDone);
       }
     } catch (error) {
-      toastError(fa.errors.title, error instanceof Error ? error.message : undefined);
+      toastError(fa.errors.title, storageOrErrorMessage(error));
     } finally {
       setBusy(false);
     }

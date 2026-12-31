@@ -55,7 +55,9 @@ describe('DashboardPage', () => {
     // original row is marked too, so only the untouched movement keeps a button.
     await waitFor(() => {
       expect(screen.getAllByRole('button', { name: fa.actions.undo })).toHaveLength(1);
+      // The local undoneHere flag hides the first button before the live query
+      // returns the compensating row; wait for both marks so this cannot race.
+      expect(screen.getAllByText(new RegExp(fa.movements.undoneBy))).toHaveLength(2);
     });
-    expect(screen.getAllByText(new RegExp(fa.movements.undoneBy))).toHaveLength(2);
   });
 });

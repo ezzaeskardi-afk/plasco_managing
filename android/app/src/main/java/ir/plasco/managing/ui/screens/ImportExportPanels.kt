@@ -261,12 +261,7 @@ fun ImportPanel(container: AppContainer, busy: Boolean, setBusy: (Boolean) -> Un
                     )
                 }
             } catch (error: Throwable) {
-                showMessage(
-                    when (error) {
-                        is FileUnreadableException -> Fa.importexport.badFile
-                        else -> error.message ?: Fa.importexport.badFile
-                    },
-                )
+                showMessage(importErrorText(error, Fa.importexport.badFile))
             } finally {
                 temp?.let { file ->
                     withContext(Dispatchers.IO) { runCatching { file.delete() } }
@@ -552,7 +547,7 @@ private fun MapStep(
                                 }
                             }
                         } catch (error: Throwable) {
-                            showMessage(error.message ?: Fa.importexport.badFile)
+                            showMessage(importErrorText(error, Fa.importexport.badFile))
                         } finally {
                             setBusy(false)
                         }
@@ -704,7 +699,7 @@ private fun ReviewStep(
                             }
                             showMessage(Fa.importexport.commitDone)
                         } catch (error: Throwable) {
-                            showMessage(error.message ?: Fa.errors.failed)
+                            showMessage(importErrorText(error, Fa.errors.failed))
                         } finally {
                             setBusy(false)
                         }
@@ -941,7 +936,7 @@ fun ExportPanel(
                 withContext(Dispatchers.IO) {
                     runCatching { context.contentResolver.delete(uri, null, null) }
                 }
-                showMessage(Fa.importexport.exportFailed)
+                showMessage(if (isNoSpaceError(error)) Fa.backup.noSpace else Fa.importexport.exportFailed)
             } finally {
                 setBusy(false)
             }
@@ -1049,5 +1044,5 @@ internal fun undoErrorText(error: Throwable): String = when (error) {
         Fa.importexport.undoBlocked + " — " + importBlockedList(error.rows) + " — " + Fa.importexport.undoBlockedHint
     is ir.plasco.managing.data.ImportNothingToUndoException -> Fa.importexport.undoNothing
     is ir.plasco.managing.data.ImportAlreadyUndoneException -> Fa.importexport.undoNothing
-    else -> error.message ?: Fa.errors.failed
+    else -> importErrorText(error, Fa.errors.failed)
 }

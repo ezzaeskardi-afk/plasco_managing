@@ -836,13 +836,22 @@ fun ImportHistoryPanel(
 ) {
     val ops by container.dataOps.state.collectAsStateWithLifecycle()
     var batches by remember { mutableStateOf<List<ImportBatch>>(emptyList()) }
+    var loadFailed by remember { mutableStateOf(false) }
     LaunchedEffect(ops.historyVersion) {
-        batches = container.importRepo.listBatches(5)
+        val result = runCatching { container.importRepo.listBatches() }
+        batches = result.getOrElse { emptyList() }
+        loadFailed = result.isFailure
     }
     Panel(modifier = Modifier.padding(horizontal = 12.dp)) {
         PanelTitle(Glyphs.History, Fa.importexport.historyTitle)
         Spacer(Modifier.height(6.dp))
-        if (batches.isEmpty()) {
+        if (loadFailed) {
+            Text(
+                Fa.errors.failed,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        } else if (batches.isEmpty()) {
             Text(
                 Fa.importexport.historyEmpty,
                 style = MaterialTheme.typography.bodyMedium,

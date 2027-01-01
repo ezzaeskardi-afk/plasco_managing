@@ -349,6 +349,7 @@ object Fa {
         const val passwordWrong = "رمز درست نیست یا فایل خراب شده."
         const val passwordDamaged = "فایل رمزدار خراب یا ناقص است."
         const val encryptedSummary = "رمزدار"
+        const val passwordLost = "رمز بکاپ در دسترس نیست؛ دوباره رمز را بنویس و بکاپ بگیر."
     }
 
     object importexport {

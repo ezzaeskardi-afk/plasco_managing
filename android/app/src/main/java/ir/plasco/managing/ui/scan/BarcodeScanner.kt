@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -92,6 +94,19 @@ fun BarcodeScannerDialog(
 
     LaunchedEffect(Unit) {
         if (!granted) ask.launch(Manifest.permission.CAMERA)
+    }
+
+    // اگر کاربر از «تنظیمات گوشی» اجازه را روشن کرد و برگشت، وضعیت تازه خوانده
+    // شود تا دوربین بدون زدن دوبارهٔ «اجازه دادن» باز شود.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Dialog(
@@ -280,13 +295,13 @@ private fun PermissionPane(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            Fa.scan.denied,
-            color = Color.White,
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyLarge,
-        )
         if (deniedOnce) {
+            Text(
+                Fa.scan.denied,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge,
+            )
             Spacer(Modifier.height(8.dp))
             Text(
                 Fa.scan.deniedHint,

@@ -42,6 +42,8 @@ data class DataOpsState(
     val pendingPhotos: Int = 0,
     val pendingMovements: Int = 0,
     val pendingPassword: String? = null,
+    /** رمز بکاپِ در حال گرفتن؛ فقط در حافظه می‌ماند و در SavedState ذخیره نمی‌شود. */
+    val exportPassword: String? = null,
     val lockedPath: String? = null,
     val passwordError: String? = null,
     val lastResult: String? = null,

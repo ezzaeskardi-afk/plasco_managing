@@ -50,6 +50,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import ir.plasco.managing.data.AppContainer
+import ir.plasco.managing.data.DatabaseDowngradeException
 import ir.plasco.managing.model.ID
 import ir.plasco.managing.ui.screens.DataScreen
 import ir.plasco.managing.ui.screens.HomeScreen
@@ -59,9 +60,12 @@ import ir.plasco.managing.ui.screens.MovementsScreen
 import ir.plasco.managing.ui.screens.ProductFormScreen
 import ir.plasco.managing.ui.screens.ProductsScreen
 import ir.plasco.managing.ui.screens.StockTakeScreen
+import ir.plasco.managing.ui.screens.isDatabaseError
+import ir.plasco.managing.ui.screens.isNoSpaceError
 import ir.plasco.managing.ui.theme.ApplyAppNightMode
 import ir.plasco.managing.ui.theme.PlascoTheme
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 /** مسیرهای برنامه (همان کاره‌ای که HashRouter نسخهٔ وب می‌کرد). */
 object Routes {
@@ -430,6 +434,17 @@ private fun BottomBar(
     }
 }
 
+/** خطای فنی (SQLite/IO/دسترسی) خام به کاربر نشان داده نمی‌شود. */
+private fun bootErrorText(error: Throwable): String = when {
+    error is DatabaseDowngradeException ->
+        Fa.errors.downgrade
+            .replace("{old}", error.oldVersion.toString())
+            .replace("{new}", error.newVersion.toString())
+    isNoSpaceError(error) -> Fa.backup.noSpace
+    isDatabaseError(error) || error is IOException || error is SecurityException -> Fa.errors.failed
+    else -> error.message?.takeIf { it.isNotBlank() } ?: Fa.errors.failed
+}
+
 @Composable
 private fun BootErrorScreen(error: Throwable, canReset: Boolean, onRecovered: () -> Unit) {
     val container = LocalAppContainer.current
@@ -437,13 +452,7 @@ private fun BootErrorScreen(error: Throwable, canReset: Boolean, onRecovered: ()
     var confirmReset by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var resetError by remember { mutableStateOf<String?>(null) }
-    val message = when (error) {
-        is ir.plasco.managing.data.DatabaseDowngradeException ->
-            Fa.errors.downgrade
-                .replace("{old}", error.oldVersion.toString())
-                .replace("{new}", error.newVersion.toString())
-        else -> error.message ?: Fa.errors.failed
-    }
+    val message = bootErrorText(error)
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
@@ -491,7 +500,7 @@ private fun BootErrorScreen(error: Throwable, canReset: Boolean, onRecovered: ()
                                 container.resetDatabaseAndBoot()
                                 onRecovered()
                             } catch (recovery: Throwable) {
-                                resetError = recovery.message ?: Fa.errors.failed
+                                resetError = bootErrorText(recovery)
                             } finally {
                                 busy = false
                             }

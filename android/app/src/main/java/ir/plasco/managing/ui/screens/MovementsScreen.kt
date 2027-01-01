@@ -13,7 +13,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +42,7 @@ fun MovementsScreen(onNewMovement: () -> Unit, onOpenProduct: (ID) -> Unit) {
     val locationNames = remember(locations) { locations.associate { it.id to it.name } }
     // حرکتی که خودش واگرد شده، دکمهٔ واگرد ندارد.
     val undoneIds = remember(movements) { movements.mapNotNull { it.undoOf }.toSet() }
+    var rebuilding by remember { mutableStateOf(false) }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -78,10 +81,19 @@ fun MovementsScreen(onNewMovement: () -> Unit, onOpenProduct: (ID) -> Unit) {
                 )
                 Spacer(Modifier.width(8.dp))
                 Button(
+                    enabled = !rebuilding,
                     onClick = {
+                        if (rebuilding) return@Button
+                        rebuilding = true
                         container.appScope.launch {
-                            container.stock.rebuildLevels()
-                            showMessage(Fa.movements.rebuilt)
+                            try {
+                                container.stock.rebuildLevels()
+                                showMessage(Fa.movements.rebuilt)
+                            } catch (error: Throwable) {
+                                showMessage(messageFor(error))
+                            } finally {
+                                rebuilding = false
+                            }
                         }
                     },
                 ) { Text(Fa.movements.rebuild) }

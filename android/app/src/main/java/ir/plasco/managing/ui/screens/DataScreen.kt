@@ -81,8 +81,12 @@ fun DataScreen(onBack: () -> Unit) {
     // ورودی‌های متنیِ دیالوگ‌ها مال همین ترکیب‌اند؛ وضعیت کارها و دیالوگ‌های
     // بازیابی در `DataOps` بیرون از ترکیب است تا چرخش/بازسازی صفحه وسط عملیات
     // آن را از دست ندهد. فایل انتخاب‌شده هم در cacheDir می‌ماند.
-    var backupPassword by rememberSaveable { mutableStateOf("") }
-    var restorePassword by rememberSaveable { mutableStateOf("") }
+    // رمزها در SavedState ذخیره نمی‌شوند (مثل PIN قفل قیمت)؛ فقط این پرچم
+    // غیرحساس می‌ماند تا اگر پردازه وسط انتخاب مقصد از بین رفت، خروجیِ
+    // رمزدار بی‌صدا به بکاپ بی‌رمز تبدیل نشود.
+    var backupPassword by remember { mutableStateOf("") }
+    var restorePassword by remember { mutableStateOf("") }
+    var encryptedExportPending by rememberSaveable { mutableStateOf(false) }
 
     fun clearPending(deleteFile: Boolean = true) {
         if (deleteFile) {
@@ -182,8 +186,17 @@ fun DataScreen(onBack: () -> Unit) {
     val saveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri ->
+        val password = container.dataOps.state.value.exportPassword?.takeIf { it.isNotBlank() }
+        val expectedEncrypted = encryptedExportPending
+        container.dataOps.update { it.copy(exportPassword = null) }
+        encryptedExportPending = false
         if (uri == null) return@rememberLauncherForActivityResult
-        val password = backupPassword.trim().ifEmpty { null }
+        if (expectedEncrypted && password == null) {
+            // پردازه وسط انتخاب مقصد از بین رفته و رمز در حافظه نمانده؛
+            // بی‌صدا بکاپ بی‌رمز نباید ساخته شود.
+            showMessage(Fa.backup.passwordLost)
+            return@rememberLauncherForActivityResult
+        }
         setBusy(true)
         // App scope: once the user confirmed the destination, leaving or
         // recreating the screen must not cancel the export mid-write and leave
@@ -420,7 +433,12 @@ fun DataScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Button(
                     enabled = !busy,
-                    onClick = { saveLauncher.launch(suggestedFileName()) },
+                    onClick = {
+                        val password = backupPassword.trim().ifEmpty { null }
+                        container.dataOps.update { it.copy(exportPassword = password) }
+                        encryptedExportPending = password != null
+                        saveLauncher.launch(suggestedFileName())
+                    },
                 ) { Text(Fa.backup.create) }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
@@ -602,5 +620,6 @@ internal fun restoreErrorText(error: Throwable): String = when {
             else -> Fa.backup.invalid
         }
     isNoSpaceError(error) -> Fa.backup.noSpace
-    else -> error.message ?: Fa.errors.failed
+    isDatabaseError(error) || error is IOException || error is SecurityException -> Fa.errors.failed
+    else -> error.message?.takeIf { it.isNotBlank() } ?: Fa.errors.failed
 }

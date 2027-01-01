@@ -103,6 +103,8 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
     var newCategory by rememberSaveable { mutableStateOf("") }
     var newLocation by rememberSaveable { mutableStateOf("") }
     var pendingRemove by remember { mutableStateOf<PendingRemove?>(null) }
+    // جلوی دو بار زدن سریع که دو برند/دسته/مکان تکراری می‌سازد را می‌گیرد.
+    var addingLabel by remember { mutableStateOf<LabelKind?>(null) }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item { ScreenHeader(title = Fa.more.title, subtitle = "${Fa.common.appName} $APP_VERSION") }
@@ -182,18 +184,22 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                 onValueChange = { newBrand = it },
                 onAdd = {
                     val name = newBrand.trim()
-                    if (name.isEmpty()) return@LabelEditor
+                    if (name.isEmpty() || addingLabel != null) return@LabelEditor
+                    addingLabel = LabelKind.Brand
                     container.appScope.launch {
                         try {
                             container.labels.addBrand(name)
                             newBrand = ""
                         } catch (error: Throwable) {
                             showMessage(messageFor(error))
+                        } finally {
+                            addingLabel = null
                         }
                     }
                 },
                 onRemove = { row -> pendingRemove = PendingRemove(LabelKind.Brand, row.id, row.name) },
                 addLabel = Fa.more.newBrand,
+                adding = addingLabel == LabelKind.Brand,
             )
         }
 
@@ -205,18 +211,22 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                 onValueChange = { newCategory = it },
                 onAdd = {
                     val name = newCategory.trim()
-                    if (name.isEmpty()) return@LabelEditor
+                    if (name.isEmpty() || addingLabel != null) return@LabelEditor
+                    addingLabel = LabelKind.Category
                     container.appScope.launch {
                         try {
                             container.labels.addCategory(name)
                             newCategory = ""
                         } catch (error: Throwable) {
                             showMessage(messageFor(error))
+                        } finally {
+                            addingLabel = null
                         }
                     }
                 },
                 onRemove = { row -> pendingRemove = PendingRemove(LabelKind.Category, row.id, row.name) },
                 addLabel = Fa.more.newCategory,
+                adding = addingLabel == LabelKind.Category,
             )
         }
 
@@ -228,18 +238,22 @@ fun MoreScreen(onOpenStockTake: () -> Unit, onOpenData: () -> Unit) {
                 onValueChange = { newLocation = it },
                 onAdd = {
                     val name = newLocation.trim()
-                    if (name.isEmpty()) return@LabelEditor
+                    if (name.isEmpty() || addingLabel != null) return@LabelEditor
+                    addingLabel = LabelKind.Location
                     container.appScope.launch {
                         try {
                             container.labels.addLocation(name)
                             newLocation = ""
                         } catch (error: Throwable) {
                             showMessage(messageFor(error))
+                        } finally {
+                            addingLabel = null
                         }
                     }
                 },
                 onRemove = { row -> pendingRemove = PendingRemove(LabelKind.Location, row.id, row.name) },
                 addLabel = Fa.more.newLocation,
+                adding = addingLabel == LabelKind.Location,
             )
         }
 
@@ -371,6 +385,7 @@ private fun LabelEditor(
     onAdd: () -> Unit,
     onRemove: (LabelRow) -> Unit,
     addLabel: String,
+    adding: Boolean = false,
 ) {
     Panel(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
         SectionTitle(title)
@@ -384,8 +399,8 @@ private fun LabelEditor(
             }
         }
         Spacer(Modifier.height(4.dp))
-        TextField(addLabel, value, onValueChange)
+        TextField(addLabel, value, onValueChange, enabled = !adding)
         Spacer(Modifier.height(8.dp))
-        Button(onClick = onAdd) { Text(addLabel) }
+        Button(onClick = onAdd, enabled = !adding) { Text(addLabel) }
     }
 }

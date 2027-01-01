@@ -49,7 +49,16 @@ class MessageForTest {
             Fa.backup.noSpace,
             restoreErrorText(IOException("copy failed", IOException("No space left on device"))),
         )
-        assertEquals("boom", restoreErrorText(IOException("boom")))
+        assertEquals(Fa.errors.failed, restoreErrorText(IOException("boom")))
         assertEquals(Fa.backup.invalid, restoreErrorText(BackupInvalidException("x")))
+        assertEquals(
+            Fa.errors.failed,
+            restoreErrorText(IllegalStateException("database disk image is malformed (code 11 SQLITE_CORRUPT)")),
+        )
+        assertEquals(
+            Fa.errors.failed,
+            restoreErrorText(SecurityException("Permission Denial: opening provider")),
+        )
+        assertEquals(Fa.backup.fileFailed, restoreErrorText(IllegalStateException(Fa.backup.fileFailed)))
     }
 }

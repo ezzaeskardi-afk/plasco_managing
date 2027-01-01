@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,8 +76,10 @@ fun PhotoSection(
 
     var chooserOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
-    var cameraFile by remember { mutableStateOf<File?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    // مسیر و Uri به‌صورت رشته در SavedState می‌مانند تا اگر پردازه وسط دوربین یا
+    // پنجرهٔ اجازه از بین رفت، عکس گرفته‌شده دور ریخته نشود.
+    var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingPreview by remember(pending) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(pending) {
@@ -113,8 +116,8 @@ fun PhotoSection(
     }
 
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val file = cameraFile
-        cameraFile = null
+        val file = cameraPath?.let { File(it) }
+        cameraPath = null
         if (ok && file != null) {
             scope.launch {
                 val bytes = withContext(Dispatchers.IO) { runCatching { file.readBytes() }.getOrNull() }
@@ -130,18 +133,29 @@ fun PhotoSection(
     // دوربین داده نشده باشد SecurityException می‌دهند. پس اول اجازه می‌گیریم و
     // بعد دوربین را باز می‌کنیم (اجازه یک بار گرفته می‌شود و بعد از آن فوری است).
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val uri = pendingCameraUri
+        val uri = pendingCameraUri?.let { Uri.parse(it) }
         pendingCameraUri = null
         if (granted && uri != null) {
             if (runCatching { camera.launch(uri) }.isFailure) {
-                cameraFile?.delete()
-                cameraFile = null
+                cameraPath?.let { File(it).delete() }
+                cameraPath = null
+                onMessage(Fa.photos.noCamera)
+            }
+        } else if (granted) {
+            // پردازه وسط پنجرهٔ اجازه از بین رفته بود؛ اجازه داده شد، پس
+            // دوربین را با فایل تازه باز کن تا عکس دور ریخته نشود.
+            val file = newCameraFile(context)
+            cameraPath = file.absolutePath
+            val fresh = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            if (runCatching { camera.launch(fresh) }.isFailure) {
+                file.delete()
+                cameraPath = null
                 onMessage(Fa.photos.noCamera)
             }
         } else {
-            cameraFile?.delete()
-            cameraFile = null
-            if (!granted) onMessage(Fa.photos.cameraDenied)
+            cameraPath?.let { File(it).delete() }
+            cameraPath = null
+            onMessage(Fa.photos.cameraDenied)
         }
     }
 
@@ -224,18 +238,18 @@ fun PhotoSection(
                 TextButton(enabled = enabled, onClick = {
                     chooserOpen = false
                     val file = newCameraFile(context)
-                    cameraFile = file
+                    cameraPath = file.absolutePath
                     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                         PackageManager.PERMISSION_GRANTED
                     if (granted) {
                         if (runCatching { camera.launch(uri) }.isFailure) {
                             file.delete()
-                            cameraFile = null
+                            cameraPath = null
                             onMessage(Fa.photos.noCamera)
                         }
                     } else {
-                        pendingCameraUri = uri
+                        pendingCameraUri = uri.toString()
                         askCamera.launch(Manifest.permission.CAMERA)
                     }
                 }) { Text(Fa.photos.camera) }
